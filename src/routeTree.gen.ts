@@ -10,33 +10,154 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as StudyRouteImport } from './routes/_study'
+import { Route as DetailsRouteImport } from './routes/details'
+import { Route as StudyChatRouteImport } from './routes/_study/chat'
+import { Route as StudyDashboardRouteImport } from './routes/_study/dashboard'
+import { Route as StudyFlashcardsRouteImport } from './routes/_study/flashcards'
+import { Route as StudyPapersRouteImport } from './routes/_study/papers'
+import { Route as StudyProgressRouteImport } from './routes/_study/progress'
+import { Route as StudyQuizRouteImport } from './routes/_study/quiz'
+import { Route as StudyStudyGuideRouteImport } from './routes/_study/study-guide'
+import { Route as StudyTopicsRouteImport } from './routes/_study/topics'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const StudyRoute = StudyRouteImport.update({
+  id: '/_study',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DetailsRoute = DetailsRouteImport.update({
+  id: '/details',
+  path: '/details',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StudyChatRoute = StudyChatRouteImport.update({
+  id: '/chat',
+  path: '/chat',
+  getParentRoute: () => StudyRoute,
+} as any)
+const StudyDashboardRoute = StudyDashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
+  getParentRoute: () => StudyRoute,
+} as any)
+const StudyFlashcardsRoute = StudyFlashcardsRouteImport.update({
+  id: '/flashcards',
+  path: '/flashcards',
+  getParentRoute: () => StudyRoute,
+} as any)
+const StudyPapersRoute = StudyPapersRouteImport.update({
+  id: '/papers',
+  path: '/papers',
+  getParentRoute: () => StudyRoute,
+} as any)
+const StudyProgressRoute = StudyProgressRouteImport.update({
+  id: '/progress',
+  path: '/progress',
+  getParentRoute: () => StudyRoute,
+} as any)
+const StudyQuizRoute = StudyQuizRouteImport.update({
+  id: '/quiz',
+  path: '/quiz',
+  getParentRoute: () => StudyRoute,
+} as any)
+const StudyStudyGuideRoute = StudyStudyGuideRouteImport.update({
+  id: '/study-guide',
+  path: '/study-guide',
+  getParentRoute: () => StudyRoute,
+} as any)
+const StudyTopicsRoute = StudyTopicsRouteImport.update({
+  id: '/topics',
+  path: '/topics',
+  getParentRoute: () => StudyRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/details': typeof DetailsRoute
+  '/chat': typeof StudyChatRoute
+  '/dashboard': typeof StudyDashboardRoute
+  '/flashcards': typeof StudyFlashcardsRoute
+  '/papers': typeof StudyPapersRoute
+  '/progress': typeof StudyProgressRoute
+  '/quiz': typeof StudyQuizRoute
+  '/study-guide': typeof StudyStudyGuideRoute
+  '/topics': typeof StudyTopicsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/details': typeof DetailsRoute
+  '/chat': typeof StudyChatRoute
+  '/dashboard': typeof StudyDashboardRoute
+  '/flashcards': typeof StudyFlashcardsRoute
+  '/papers': typeof StudyPapersRoute
+  '/progress': typeof StudyProgressRoute
+  '/quiz': typeof StudyQuizRoute
+  '/study-guide': typeof StudyStudyGuideRoute
+  '/topics': typeof StudyTopicsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/_study': typeof StudyRouteWithChildren
+  '/details': typeof DetailsRoute
+  '/_study/chat': typeof StudyChatRoute
+  '/_study/dashboard': typeof StudyDashboardRoute
+  '/_study/flashcards': typeof StudyFlashcardsRoute
+  '/_study/papers': typeof StudyPapersRoute
+  '/_study/progress': typeof StudyProgressRoute
+  '/_study/quiz': typeof StudyQuizRoute
+  '/_study/study-guide': typeof StudyStudyGuideRoute
+  '/_study/topics': typeof StudyTopicsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths:
+    | '/'
+    | '/details'
+    | '/chat'
+    | '/dashboard'
+    | '/flashcards'
+    | '/papers'
+    | '/progress'
+    | '/quiz'
+    | '/study-guide'
+    | '/topics'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to:
+    | '/'
+    | '/details'
+    | '/chat'
+    | '/dashboard'
+    | '/flashcards'
+    | '/papers'
+    | '/progress'
+    | '/quiz'
+    | '/study-guide'
+    | '/topics'
+  id:
+    | '__root__'
+    | '/'
+    | '/_study'
+    | '/details'
+    | '/_study/chat'
+    | '/_study/dashboard'
+    | '/_study/flashcards'
+    | '/_study/papers'
+    | '/_study/progress'
+    | '/_study/quiz'
+    | '/_study/study-guide'
+    | '/_study/topics'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  StudyRoute: typeof StudyRouteWithChildren
+  DetailsRoute: typeof DetailsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +169,107 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_study': {
+      id: '/_study'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof StudyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/details': {
+      id: '/details'
+      path: '/details'
+      fullPath: '/details'
+      preLoaderRoute: typeof DetailsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_study/chat': {
+      id: '/_study/chat'
+      path: '/chat'
+      fullPath: '/chat'
+      preLoaderRoute: typeof StudyChatRouteImport
+      parentRoute: typeof StudyRoute
+    }
+    '/_study/dashboard': {
+      id: '/_study/dashboard'
+      path: '/dashboard'
+      fullPath: '/dashboard'
+      preLoaderRoute: typeof StudyDashboardRouteImport
+      parentRoute: typeof StudyRoute
+    }
+    '/_study/flashcards': {
+      id: '/_study/flashcards'
+      path: '/flashcards'
+      fullPath: '/flashcards'
+      preLoaderRoute: typeof StudyFlashcardsRouteImport
+      parentRoute: typeof StudyRoute
+    }
+    '/_study/papers': {
+      id: '/_study/papers'
+      path: '/papers'
+      fullPath: '/papers'
+      preLoaderRoute: typeof StudyPapersRouteImport
+      parentRoute: typeof StudyRoute
+    }
+    '/_study/progress': {
+      id: '/_study/progress'
+      path: '/progress'
+      fullPath: '/progress'
+      preLoaderRoute: typeof StudyProgressRouteImport
+      parentRoute: typeof StudyRoute
+    }
+    '/_study/quiz': {
+      id: '/_study/quiz'
+      path: '/quiz'
+      fullPath: '/quiz'
+      preLoaderRoute: typeof StudyQuizRouteImport
+      parentRoute: typeof StudyRoute
+    }
+    '/_study/study-guide': {
+      id: '/_study/study-guide'
+      path: '/study-guide'
+      fullPath: '/study-guide'
+      preLoaderRoute: typeof StudyStudyGuideRouteImport
+      parentRoute: typeof StudyRoute
+    }
+    '/_study/topics': {
+      id: '/_study/topics'
+      path: '/topics'
+      fullPath: '/topics'
+      preLoaderRoute: typeof StudyTopicsRouteImport
+      parentRoute: typeof StudyRoute
+    }
   }
 }
 
+interface StudyRouteChildren {
+  StudyChatRoute: typeof StudyChatRoute
+  StudyDashboardRoute: typeof StudyDashboardRoute
+  StudyFlashcardsRoute: typeof StudyFlashcardsRoute
+  StudyPapersRoute: typeof StudyPapersRoute
+  StudyProgressRoute: typeof StudyProgressRoute
+  StudyQuizRoute: typeof StudyQuizRoute
+  StudyStudyGuideRoute: typeof StudyStudyGuideRoute
+  StudyTopicsRoute: typeof StudyTopicsRoute
+}
+
+const StudyRouteChildren: StudyRouteChildren = {
+  StudyChatRoute: StudyChatRoute,
+  StudyDashboardRoute: StudyDashboardRoute,
+  StudyFlashcardsRoute: StudyFlashcardsRoute,
+  StudyPapersRoute: StudyPapersRoute,
+  StudyProgressRoute: StudyProgressRoute,
+  StudyQuizRoute: StudyQuizRoute,
+  StudyStudyGuideRoute: StudyStudyGuideRoute,
+  StudyTopicsRoute: StudyTopicsRoute,
+}
+
+const StudyRouteWithChildren = StudyRoute._addFileChildren(StudyRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  StudyRoute: StudyRouteWithChildren,
+  DetailsRoute: DetailsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -28,3 +28,8 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- Screens with the sidebar and top bar live under the pathless layout `src/routes/_study.tsx`; login (`/`) and `/details` stay outside it. Why: only signed-in study screens share that shell.
+- All sample content and study rules (topics, papers, priority order, quiz scoring) live in `src/lib/study-data.ts`, canned chat answers in `src/lib/ai.ts`, and shared app state in `src/context/study-context.tsx`. Why: the prototype has no backend yet, so one place swaps to real data later.
