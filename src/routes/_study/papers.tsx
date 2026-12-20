@@ -1,5 +1,14 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { AlertCircle, Download, Eye, FileText, Loader2, Sparkles, Trash2, Upload } from "lucide-react";
+import {
+  AlertCircle,
+  Download,
+  Eye,
+  FileText,
+  Loader2,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { useRef, useState, type ChangeEvent } from "react";
 import { toast } from "sonner";
 
@@ -76,7 +85,7 @@ function PapersPage() {
     setUploading(true);
     try {
       const result = await uploadPdf(file);
-      addPaper({
+      await addPaper({
         id: result.id,
         subjectId,
         name: result.fileName,
@@ -185,9 +194,7 @@ function PapersPage() {
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={() =>
-                        download(paper.name.replace(/\.pdf$/i, ".txt"), paper.text)
-                      }
+                      onClick={() => download(paper.name.replace(/\.pdf$/i, ".txt"), paper.text)}
                       aria-label={`Download ${paper.name} text`}
                     >
                       <Download className="h-4 w-4" /> Download
@@ -197,8 +204,11 @@ function PapersPage() {
                       size="sm"
                       className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       onClick={() => {
-                        removePaper(paper.id);
-                        toast.success(`Removed ${paper.name}`);
+                        void removePaper(paper.id)
+                          .then(() => toast.success(`Removed ${paper.name}`))
+                          .catch((err) =>
+                            toast.error(errorMessage(err, `Could not remove ${paper.name}.`)),
+                          );
                       }}
                       aria-label={`Remove ${paper.name}`}
                     >

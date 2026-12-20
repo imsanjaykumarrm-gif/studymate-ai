@@ -1,6 +1,6 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { BookOpenCheck, ListChecks, Sparkles } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { AlertCircle, BookOpenCheck, ListChecks, Loader2, Sparkles } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import { Logo } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useStudy } from "@/context/study-context";
+import { errorMessage } from "@/lib/api";
 import { pageHead } from "@/lib/seo";
 
 export const Route = createFileRoute("/")({
@@ -25,14 +27,73 @@ const FEATURES = [
   { icon: ListChecks, text: "Quizzes and flashcards for quick revision" },
 ];
 
+type Mode = "login" | "signup";
+
 function LoginPage() {
   const navigate = useNavigate();
+  const { authChecked, user, profileCompleted, login, signup } = useStudy();
+  const [mode, setMode] = useState<Mode>("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
 
-  const onSubmit = (event: FormEvent) => {
+  useEffect(() => {
+    if (!authChecked || !user) return;
+    void navigate({ to: profileCompleted ? "/dashboard" : "/details", replace: true });
+  }, [authChecked, user, profileCompleted, navigate]);
+
+  const switchMode = (nextMode: Mode) => {
+    setMode(nextMode);
+    setError("");
+    setConfirmPassword("");
+  };
+
+  const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    void navigate({ to: "/details" });
+    setError("");
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setError("Please enter your email address.");
+      return;
+    }
+    if (!password) {
+      setError("Please enter your password.");
+      return;
+    }
+
+    if (mode === "signup") {
+      if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+        setError("Password must be at least 8 characters and include a letter and a number.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Passwords do not match.");
+        return;
+      }
+    }
+
+    setSubmitting(true);
+    try {
+      const result =
+        mode === "signup"
+          ? await signup(trimmedEmail, password)
+          : await login(trimmedEmail, password);
+      void navigate({ to: result.profileCompleted ? "/dashboard" : "/details", replace: true });
+    } catch (err) {
+      setError(
+        errorMessage(
+          err,
+          mode === "signup"
+            ? "Could not create your account. Please try again."
+            : "Could not log you in. Please try again.",
+        ),
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -65,10 +126,16 @@ function LoginPage() {
         </div>
         <Card className="w-full max-w-md p-6 sm:p-8">
           <Logo />
-          <h1 className="mt-6 text-2xl font-bold tracking-tight">Welcome back</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Log in to continue studying.</p>
+          <h1 className="mt-6 text-2xl font-bold tracking-tight">
+            {mode === "signup" ? "Create your account" : "Welcome back"}
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {mode === "signup"
+              ? "Sign up to save your subjects, guides, chats and quiz progress."
+              : "Log in to continue studying."}
+          </p>
 
-          <form onSubmit={onSubmit} className="mt-6 space-y-4">
+          <form onSubmit={(event) => void onSubmit(event)} className="mt-6 space-y-4" noValidate>
             <div className="space-y-2">
               <Label htmlFor="email">Email</Label>
               <Input
@@ -77,7 +144,11 @@ function LoginPage() {
                 autoComplete="email"
                 placeholder="you@example.com"
                 value={email}
-                onChange={(event) => setEmail(event.target.value)}
+                disabled={submitting}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  setError("");
+                }}
               />
             </div>
             <div className="space-y-2">
@@ -85,25 +156,73 @@ function LoginPage() {
               <Input
                 id="password"
                 type="password"
-                autoComplete="current-password"
-                placeholder="Your password"
+                autoComplete={mode === "signup" ? "new-password" : "current-password"}
+                placeholder={
+                  mode === "signup" ? "At least 8 chars, letter & number" : "Your password"
+                }
                 value={password}
-                onChange={(event) => setPassword(event.target.value)}
+                disabled={submitting}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  setError("");
+                }}
               />
             </div>
-            <Button type="submit" className="h-11 w-full text-base font-semibold">
-              Login
+
+            {mode === "signup" ? (
+              <div className="space-y-2">
+                <Label htmlFor="confirm-password">Confirm Password</Label>
+                <Input
+                  id="confirm-password"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="Re-enter your password"
+                  value={confirmPassword}
+                  disabled={submitting}
+                  onChange={(event) => {
+                    setConfirmPassword(event.target.value);
+                    setError("");
+                  }}
+                />
+              </div>
+            ) : null}
+
+            {error ? (
+              <p
+                role="alert"
+                className="flex items-start gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{error}</span>
+              </p>
+            ) : null}
+
+            <Button
+              type="submit"
+              disabled={submitting}
+              className="h-11 w-full text-base font-semibold"
+            >
+              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              {mode === "signup"
+                ? submitting
+                  ? "Creating account…"
+                  : "Create account"
+                : submitting
+                  ? "Logging in…"
+                  : "Login"}
             </Button>
           </form>
 
           <p className="mt-5 text-center text-sm text-muted-foreground">
-            New here?{" "}
-            <Link to="/details" className="font-semibold text-accent-foreground underline-offset-4 hover:underline">
-              Create account
-            </Link>
-          </p>
-          <p className="mt-4 rounded-lg bg-muted px-3 py-2 text-center text-xs text-muted-foreground">
-            Sample login: any email and password will let you in.
+            {mode === "signup" ? "Already have an account?" : "New here?"}{" "}
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => switchMode(mode === "signup" ? "login" : "signup")}
+              className="font-semibold text-accent-foreground underline-offset-4 hover:underline"
+            >
+              {mode === "signup" ? "Log in" : "Create account"}
+            </button>
           </p>
         </Card>
       </div>

@@ -1,15 +1,15 @@
 # Smart Study Material AI
 
-A full-stack web application for school and college students that turns uploaded syllabus PDFs into AI-generated important topics, priority-ordered study guides, expected exam questions, quizzes, flashcards, and syllabus-aware chat tutoring using the **Google Gemini API**.
+A full-stack web application for school and college students that turns uploaded syllabus PDFs into AI-generated important topics, priority-ordered study guides, expected exam questions, quizzes, flashcards, and syllabus-aware chat tutoring using the **Google Gemini API** — with real user accounts and persistent SQLite storage.
 
 ## Tech Stack
 
 - **Frontend:** React 19, Vite, TanStack Start/Router, TypeScript, Tailwind CSS v4, shadcn/ui, Recharts
-- **Backend:** Node.js, Express (`server/`), Multer, `pdf-parse`, Zod, `@google/genai`
+- **Backend:** Node.js, Express (`server/`), SQLite (`node:sqlite`), `bcryptjs`, `jsonwebtoken`, `cookie-parser`, `express-rate-limit`, Multer, `pdf-parse`, Zod, `@google/genai`
 
 ## Prerequisites (Windows)
 
-- **Node.js 20+** (includes `npm`) — download from [nodejs.org](https://nodejs.org/)
+- **Node.js 22.5+** (recommended **Node.js 24+** / **26+**, includes `npm` and built-in `node:sqlite` — **no Python, C++, or extra build tools required**) — download from [nodejs.org](https://nodejs.org/)
 - A **Google Gemini API key** — create one in [Google AI Studio](https://aistudio.google.com/apikey)
 
 > **PowerShell tip:** If Windows PowerShell blocks `npm` with a script execution policy error, either use `npm.cmd` (for example `npm.cmd install` and `npm.cmd run dev`) or run the commands in **Command Prompt (cmd)**.
@@ -36,17 +36,25 @@ Copy `.env.example` to `.env`:
 Copy-Item .env.example .env
 ```
 
-Open `.env` in a text editor and add your Gemini API key:
+Generate a strong `JWT_SECRET`:
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+```
+
+Open `.env` in a text editor and configure your variables:
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key_here
 GEMINI_MODEL=
 PORT=3001
+JWT_SECRET=your_generated_random_secret_here
 ```
 
-- **`GEMINI_API_KEY`** *(required for AI features)*: Paste your key from Google AI Studio. **Never commit `.env`** (it is already listed in `.gitignore`).
+- **`GEMINI_API_KEY`** *(required for AI features)*: Paste your key from Google AI Studio. **Never commit `.env`** (already listed in `.gitignore`).
 - **`GEMINI_MODEL`** *(optional)*: Leave blank to use the default model (`gemini-2.5-flash`), or specify another valid Gemini model name.
 - **`PORT`** *(optional)*: Backend server port. Defaults to `3001` (matching the Vite `/api` proxy).
+- **`JWT_SECRET`** *(required for persistent sessions)*: Strong random string used to sign JWT login cookies. In production it is required; in local development if left blank, a temporary secret is generated per restart and sessions reset when the server restarts.
 
 ### 4. Start the app (Frontend + Backend together)
 
@@ -55,7 +63,7 @@ npm.cmd run dev
 ```
 
 This starts both servers concurrently:
-- **Backend API:** `http://localhost:3001`
+- **Backend API:** `http://localhost:3001` (creates `data/studymate.db` automatically on first run)
 - **Frontend (Vite):** the local URL printed in the terminal (typically `http://localhost:5173` or `http://localhost:8080`)
 
 Requests from the frontend to `/api/*` are automatically proxied to the Express backend on port `3001`.
@@ -63,27 +71,63 @@ Requests from the frontend to `/api/*` are automatically proxied to the Express 
 ### 5. Use the app
 
 1. Open the frontend URL in your browser.
-2. On **Login**, enter any email and password (sample login is kept as-is for now), then complete **Personal Details**.
-3. On **Dashboard**, enter your Subject Name, select Course/Degree (or Class/Board for school students), upload a **text-based PDF syllabus (max 10 MB)**, and click **Generate Study Material**.
-4. Visit:
+2. Click **Create account** to sign up with your email and a strong password (8+ characters with at least one letter and one number), or **Log in** with an existing account.
+3. Complete **Personal Details** once (name, date of birth, student yes/no, school or college, institution name). Subsequent logins skip straight to the Dashboard.
+4. On **Dashboard**, enter your Subject Name, Course/Degree (or Class/Board), **Days until exam**, upload a **text-based PDF syllabus (max 10 MB)**, and click **Generate Study Material**.
+5. Everything is automatically saved to SQLite per user:
+   - **My Subjects** — click any saved subject to open it right away without re-uploading the PDF, or delete it
    - **Important Topics** — priority-tagged topics with reasons and key points
-   - **Study Guide** — topics ordered High → Medium → Low with study tips and completion tracking
-   - **Previous Year Papers** — upload past paper PDFs (view/download/remove) alongside AI-generated expected exam questions
-   - **AI Chat** — ask syllabus questions (strictly grounded in your uploaded syllabus with helpful context) or general academic questions (non-academic prompts are politely declined)
-   - **Quiz** — generate multiple-choice questions and see scores + explanations
-   - **Flashcards** — generate interactive flip cards for quick revision
-   - **Progress** — charts showing completed topics and quiz scores
+   - **Study Guide** — topics ordered High → Medium → Low with study tips and saved completion checkboxes
+   - **Previous Year Papers** — uploaded past paper PDFs alongside AI-generated expected exam questions
+   - **AI Chat** — saved chat history per subject (grounded in your uploaded syllabus, or general academic questions)
+   - **Quiz** — saved multiple-choice questions and attempt history with per-topic accuracy tracking
+   - **Flashcards** — saved flip cards for quick revision
+   - **Progress** — real topics completed, quiz score history, and weak topics (< 70% accuracy)
+6. Use the account menu in the top-right corner to **Edit details** or **Log out**.
+
+## Database
+
+SQLite is stored locally at `data/studymate.db` using Node's built-in `node:sqlite` module (`WAL` mode + foreign keys enabled). The `data/` folder and `*.db*` files are excluded from Git via `.gitignore`.
+
+Stored tables (all scoped by `user_id`):
+- `users` — email and bcrypt password hash
+- `profiles` — personal details
+- `subjects` — syllabus text, exam countdown date, generated topics, study guide, expected questions, quiz, and flashcards
+- `completed_topics` — study guide topic completion
+- `quiz_attempts` — quiz scores and per-topic answer breakdown for weak topic tracking
+- `chats` — AI chat conversations per subject
+- `papers` — uploaded previous year question papers
 
 ## API Endpoints
 
+### Public
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/health` | Check backend status and whether `GEMINI_API_KEY` is configured |
+| `GET` | `/api/health` | Basic liveness check (`aiConfigured` and `model` only returned when authenticated) |
+| `POST` | `/api/auth/signup` | Create account (email + strong password), set httpOnly JWT cookie (rate-limited) |
+| `POST` | `/api/auth/login` | Log in, verify bcrypt hash, set httpOnly JWT cookie (rate-limited) |
+| `POST` | `/api/auth/logout` | Clear session cookie |
+
+### Protected (require valid httpOnly JWT cookie)
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/auth/me` | Current user, `profileCompleted`, and AI config status |
+| `GET` | `/api/bootstrap` | Load all saved data for the authenticated user |
+| `GET` / `PUT` | `/api/profile` | Read or save profile details |
+| `GET` / `POST` | `/api/subjects` | List or create saved subjects |
+| `GET` / `PATCH` / `DELETE` | `/api/subjects/:id` | Read, update (e.g. quiz/flashcards/exam days), or delete a subject |
+| `PUT` | `/api/subjects/:id/completed` | Toggle or set study guide topic completion |
+| `POST` | `/api/subjects/:id/quiz-attempts` | Save quiz score and per-topic accuracy |
+| `GET` / `POST` | `/api/chats` | List or create chats (scoped per subject) |
+| `PATCH` / `DELETE` | `/api/chats/:id` | Update or delete a chat |
+| `POST` | `/api/chats/:id/messages` | Append a message to a chat |
+| `GET` / `POST` | `/api/papers` | List or save uploaded question papers |
+| `DELETE` | `/api/papers/:id` | Delete a saved question paper |
 | `POST` | `/api/upload` | Upload a PDF (max 10 MB), validate type & header, extract readable text |
-| `POST` | `/api/analyze` | Analyze syllabus text and return `topics`, priority-ordered `studyGuide`, and `expectedQuestions` |
-| `POST` | `/api/chat` | Answer syllabus-scoped or general academic questions (refuses non-academic requests) |
-| `POST` | `/api/quiz` | Generate multiple-choice questions from syllabus topics |
-| `POST` | `/api/flashcards` | Generate revision flashcards from syllabus topics |
+| `POST` | `/api/analyze` | Analyze syllabus text with Gemini (rate-limited) |
+| `POST` | `/api/chat` | Syllabus-aware / general academic chat with Gemini (rate-limited) |
+| `POST` | `/api/quiz` | Generate quiz MCQs with Gemini (rate-limited) |
+| `POST` | `/api/flashcards` | Generate revision flashcards with Gemini (rate-limited) |
 
 ## Available Scripts
 
@@ -96,7 +140,12 @@ Requests from the frontend to `/api/*` are automatically proxied to the Express 
 
 ## Security Notes
 
-- `GEMINI_API_KEY` is read only on the backend from environment variables — it is never hardcoded, never logged, and never sent to the browser.
-- All uploads are restricted to PDF files under 10 MB and verified by extension, MIME type, and `%PDF-` file header bytes.
-- Request bodies are validated with Zod schemas and size-limited.
-- `.env` files are excluded from Git via `.gitignore`.
+- Passwords are hashed with **bcrypt** (12 rounds) — plain passwords are never stored or logged.
+- Auth tokens are signed **HS256 JWTs** stored in `httpOnly`, `SameSite=Lax` cookies (`Secure` in production).
+- `JWT_SECRET` and `GEMINI_API_KEY` are read only on the backend from environment variables and are never sent to the browser or logged.
+- All `/api` routes except sign-up, login, logout, and basic health check require authentication.
+- Every database query is strictly scoped to the authenticated user's ID so users can never view or modify another user's data.
+- Login/sign-up endpoints and AI endpoints are rate-limited (`express-rate-limit`).
+- All request bodies are validated with Zod schemas and size-limited; responses include `Cache-Control: no-store`.
+- Uploads are restricted to PDF files under 10 MB and verified by extension, MIME type, and `%PDF-` header bytes.
+- `.env`, `data/`, and `*.db*` files are excluded from Git via `.gitignore`.

@@ -28,7 +28,10 @@ function QuizPage() {
   ) {
     return (
       <div>
-        <PageHeader title="Quiz" description="AI-generated multiple-choice questions from your syllabus." />
+        <PageHeader
+          title="Quiz"
+          description="AI-generated multiple-choice questions from your syllabus."
+        />
         <EmptySubjectState />
       </div>
     );
@@ -46,7 +49,7 @@ function QuizPage() {
 }
 
 function QuizRunner({ subject }: { subject: Subject }) {
-  const { updateSubject, addQuizScore } = useStudy();
+  const { updateSubject, addQuizAttempt } = useStudy();
   const questions = subject.quiz ?? [];
 
   const [index, setIndex] = useState(0);
@@ -73,7 +76,7 @@ function QuizRunner({ subject }: { subject: Subject }) {
         count: 6,
       });
 
-      updateSubject(subject.id, { quiz: result.questions });
+      await updateSubject(subject.id, { quiz: result.questions });
       setAnswers(result.questions.map(() => null));
       setIndex(0);
       setFinished(false);
@@ -140,7 +143,10 @@ function QuizRunner({ subject }: { subject: Subject }) {
       <div className="space-y-6">
         <Card className="p-6 text-center sm:p-8">
           <p className="text-sm font-semibold text-muted-foreground">Your score</p>
-          <p className="mt-2 text-6xl font-extrabold text-accent-foreground" data-testid="quiz-score">
+          <p
+            className="mt-2 text-6xl font-extrabold text-accent-foreground"
+            data-testid="quiz-score"
+          >
             {result.percent}%
           </p>
           <p className="mt-2 text-sm font-medium">
@@ -182,7 +188,9 @@ function QuizRunner({ subject }: { subject: Subject }) {
                     : ""}
                 </p>
                 {question.explanation ? (
-                  <p className="mt-1.5 pl-6 text-xs text-muted-foreground">{question.explanation}</p>
+                  <p className="mt-1.5 pl-6 text-xs text-muted-foreground">
+                    {question.explanation}
+                  </p>
                 ) : null}
               </Card>
             );
@@ -231,7 +239,9 @@ function QuizRunner({ subject }: { subject: Subject }) {
               type="button"
               role="radio"
               aria-checked={picked === i}
-              onClick={() => setAnswers((prev) => prev.map((value, j) => (j === index ? i : value)))}
+              onClick={() =>
+                setAnswers((prev) => prev.map((value, j) => (j === index ? i : value)))
+              }
               className={cn(
                 "flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm font-medium outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                 picked === i
@@ -259,8 +269,36 @@ function QuizRunner({ subject }: { subject: Subject }) {
             disabled={picked === null}
             onClick={() => {
               if (last) {
-                addQuizScore(subject.id, result.percent);
+                const topicMap = new Map<
+                  string,
+                  { topicId?: string; topicTitle: string; correct: number; total: number }
+                >();
+                questions.forEach((question, i) => {
+                  const key = (
+                    question.topicId ||
+                    question.topicTitle ||
+                    subject.name
+                  ).toLowerCase();
+                  const entry = topicMap.get(key) ?? {
+                    ...(question.topicId ? { topicId: question.topicId } : {}),
+                    topicTitle: question.topicTitle || subject.name,
+                    correct: 0,
+                    total: 0,
+                  };
+                  entry.total += 1;
+                  if (answers[i] === question.answer) entry.correct += 1;
+                  topicMap.set(key, entry);
+                });
+
                 setFinished(true);
+                void addQuizAttempt(subject.id, {
+                  percent: result.percent,
+                  correct: result.correct,
+                  total: result.total,
+                  topicResults: Array.from(topicMap.values()),
+                }).catch((err) => {
+                  toast.error(errorMessage(err, "Could not save your quiz score."));
+                });
               } else {
                 setIndex(index + 1);
               }

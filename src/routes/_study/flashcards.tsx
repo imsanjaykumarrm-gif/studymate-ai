@@ -15,7 +15,8 @@ import { sortByPriority, type FlashcardItem, type Subject } from "@/lib/study-da
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_study/flashcards")({
-  head: () => pageHead("Flashcards", "Flip AI-generated cards to revise each important topic quickly."),
+  head: () =>
+    pageHead("Flashcards", "Flip AI-generated cards to revise each important topic quickly."),
   component: FlashcardsPage,
 });
 
@@ -86,7 +87,7 @@ function FlashcardsBoard({ subject }: { subject: Subject }) {
         count: 8,
       });
 
-      updateSubject(subject.id, { flashcards: result.flashcards });
+      await updateSubject(subject.id, { flashcards: result.flashcards });
       toast.success(`Generated ${result.flashcards.length} flashcards`);
     } catch (err) {
       const msg = errorMessage(err, "Could not generate flashcards. Please try again.");

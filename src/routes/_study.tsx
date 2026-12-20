@@ -1,5 +1,6 @@
-import { Link, Outlet, createFileRoute } from "@tanstack/react-router";
-import { LogOut, UserRound } from "lucide-react";
+import { Link, Outlet, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Loader2, LogOut, UserRound } from "lucide-react";
+import { useEffect } from "react";
 
 import { AppSidebar } from "@/components/app-sidebar";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -35,7 +36,36 @@ function initials(name: string) {
 }
 
 function StudyLayout() {
-  const { profile, subjects, currentSubject, setCurrentSubjectId } = useStudy();
+  const navigate = useNavigate();
+  const {
+    authChecked,
+    user,
+    profileCompleted,
+    profile,
+    subjects,
+    currentSubject,
+    setCurrentSubjectId,
+    logout,
+  } = useStudy();
+
+  useEffect(() => {
+    if (!authChecked) return;
+    if (!user) {
+      void navigate({ to: "/", replace: true });
+      return;
+    }
+    if (!profileCompleted) {
+      void navigate({ to: "/details", replace: true });
+    }
+  }, [authChecked, user, profileCompleted, navigate]);
+
+  if (!authChecked || !user || !profileCompleted) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      </div>
+    );
+  }
 
   return (
     <SidebarProvider>
@@ -77,7 +107,7 @@ function StudyLayout() {
                 className="flex shrink-0 items-center gap-2 rounded-full border bg-card py-1 pl-1 pr-1 outline-hidden focus-visible:ring-2 focus-visible:ring-ring sm:pr-3"
               >
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-primary text-xs font-bold text-primary-foreground">
-                  {initials(profile.name)}
+                  {initials(profile.name) || "S"}
                 </span>
                 <span
                   data-testid="student-name"
@@ -89,6 +119,7 @@ function StudyLayout() {
               <DropdownMenuContent align="end" className="w-56">
                 <DropdownMenuLabel>
                   <p className="truncate">{profile.name}</p>
+                  <p className="truncate text-xs font-normal text-muted-foreground">{user.email}</p>
                   {profile.institution ? (
                     <p className="truncate text-xs font-normal text-muted-foreground">
                       {profile.institution}
@@ -101,10 +132,13 @@ function StudyLayout() {
                     <UserRound className="h-4 w-4" /> Edit details
                   </Link>
                 </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link to="/">
-                    <LogOut className="h-4 w-4" /> Log out
-                  </Link>
+                <DropdownMenuItem
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    void logout().then(() => navigate({ to: "/", replace: true }));
+                  }}
+                >
+                  <LogOut className="h-4 w-4" /> Log out
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

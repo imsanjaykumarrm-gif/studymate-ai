@@ -1,5 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { AlertCircle, Info, Loader2, MessageSquarePlus, Send, Sparkles, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  Info,
+  Loader2,
+  MessageSquarePlus,
+  Send,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { z } from "zod";
 
@@ -33,7 +41,7 @@ const GENERAL_PROMPTS = [
 function ChatPage() {
   const { ask } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { profile, currentSubject, chats, setChats } = useStudy();
+  const { profile, currentSubject, chats, createChat, appendChatMessage, deleteChat } = useStudy();
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -46,47 +54,42 @@ function ChatPage() {
     ? chats.filter((chat) => chat.subjectId === currentSubject.id || chat.subjectId === null)
     : chats;
 
+  // Keep active chat aligned with the currently selected subject
+  useEffect(() => {
+    if (!activeId) return;
+    const stillVisible = visibleChats.some((chat) => chat.id === activeId);
+    if (!stillVisible) setActiveId(null);
+  }, [currentSubject?.id, activeId, visibleChats]);
+
   const activeChat = chats.find((chat) => chat.id === activeId);
   const messages: ChatMessage[] = activeChat?.messages ?? [];
-
-  const appendMessage = (chatId: string, message: ChatMessage) =>
-    setChats((prev) =>
-      prev.map((chat) =>
-        chat.id === chatId ? { ...chat, messages: [...chat.messages, message] } : chat,
-      ),
-    );
 
   const send = async (text: string, startNew = false) => {
     const prompt = text.trim();
     if (!prompt || loading) return;
 
     setError("");
-    let chatId = startNew ? null : activeId;
-    let historyBefore: ChatMessage[] = [];
-
-    if (!chatId) {
-      const id = `chat-${Date.now()}`;
-      chatId = id;
-      setChats((prev) => [
-        {
-          id,
-          title: prompt.slice(0, 48),
-          subjectId: currentSubject?.id ?? null,
-          messages: [],
-        },
-        ...prev,
-      ]);
-      setActiveId(id);
-    } else {
-      historyBefore = chats.find((chat) => chat.id === chatId)?.messages ?? [];
-    }
-
-    const target = chatId;
-    appendMessage(target, { role: "user", text: prompt });
     setDraft("");
     setLoading(true);
 
+    let chatId = startNew ? null : activeId;
+    let historyBefore: ChatMessage[] = [];
+
     try {
+      if (!chatId) {
+        const created = await createChat({
+          title: prompt.slice(0, 48),
+          subjectId: currentSubject?.id ?? null,
+          messages: [{ role: "user", text: prompt }],
+        });
+        chatId = created.id;
+        setActiveId(created.id);
+      } else {
+        historyBefore = chats.find((chat) => chat.id === chatId)?.messages ?? [];
+        await appendChatMessage(chatId, { role: "user", text: prompt });
+      }
+
+      const target = chatId;
       const topicsPayload = (currentSubject?.topics ?? []).map((topic) => ({
         title: topic.title,
         priority: topic.priority,
@@ -108,11 +111,13 @@ function ChatPage() {
         topics: topicsPayload,
       });
 
-      appendMessage(target, { role: "ai", text: reply });
+      await appendChatMessage(target, { role: "ai", text: reply });
     } catch (err) {
       const msg = errorMessage(err, "Could not get a reply from the AI. Please try again.");
       setError(msg);
-      appendMessage(target, { role: "ai", text: `Sorry, I couldn't respond: ${msg}` });
+      if (chatId) {
+        await appendChatMessage(chatId, { role: "ai", text: `Sorry, I couldn't respond: ${msg}` });
+      }
     } finally {
       setLoading(false);
     }
@@ -189,8 +194,11 @@ function ChatPage() {
                     type="button"
                     aria-label={`Delete chat ${chat.title}`}
                     onClick={() => {
-                      setChats((prev) => prev.filter((item) => item.id !== chat.id));
-                      if (activeId === chat.id) setActiveId(null);
+                      void deleteChat(chat.id)
+                        .then(() => {
+                          if (activeId === chat.id) setActiveId(null);
+                        })
+                        .catch((err) => setError(errorMessage(err, "Could not delete chat.")));
                     }}
                     className="rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 focus:opacity-100"
                   >

@@ -1,4 +1,4 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
   AlertCircle,
   CalendarClock,
@@ -72,6 +72,7 @@ function Picker({
 }
 
 function DashboardPage() {
+  const navigate = useNavigate();
   const {
     profile,
     subjects,
@@ -111,7 +112,9 @@ function DashboardPage() {
     let active = true;
     checkHealth()
       .then((res) => {
-        if (active) setAiStatus({ checked: true, configured: res.aiConfigured });
+        if (active && typeof res.aiConfigured === "boolean") {
+          setAiStatus({ checked: true, configured: res.aiConfigured });
+        }
       })
       .catch(() => {
         if (active) setAiStatus({ checked: false, configured: true });
@@ -173,11 +176,13 @@ function DashboardPage() {
       return;
     }
 
-    const daysParsed = Number(examInDays);
-    const safeDays =
-      Number.isFinite(daysParsed) && daysParsed >= 1 && daysParsed <= 365
-        ? Math.round(daysParsed)
-        : 30;
+    const trimmedDays = examInDays.trim();
+    const daysParsed = Number(trimmedDays);
+    if (trimmedDays === "" || !Number.isInteger(daysParsed) || daysParsed < 1 || daysParsed > 365) {
+      setError("Enter the number of days until your exam (1 to 365).");
+      return;
+    }
+    const safeDays = daysParsed;
 
     setError("");
     setReady(null);
@@ -194,8 +199,7 @@ function DashboardPage() {
         board: school ? board : "",
       });
 
-      addSubject({
-        id: `sub-${Date.now()}`,
+      await addSubject({
         name: trimmed,
         kind: profile.kind,
         course: school ? "" : course,
@@ -227,7 +231,8 @@ function DashboardPage() {
 
   const currentTopics = currentSubject?.topics ?? [];
   const currentDone = currentSubject
-    ? currentTopics.filter((topic) => (completed[currentSubject.id] ?? []).includes(topic.id)).length
+    ? currentTopics.filter((topic) => (completed[currentSubject.id] ?? []).includes(topic.id))
+        .length
     : 0;
 
   return (
@@ -272,24 +277,51 @@ function DashboardPage() {
             </div>
             {school ? (
               <>
-                <Picker id="klass" label="Class" value={klass} onChange={setKlass} options={CLASSES} />
-                <Picker id="board" label="Board" value={board} onChange={setBoard} options={BOARDS} />
+                <Picker
+                  id="klass"
+                  label="Class"
+                  value={klass}
+                  onChange={setKlass}
+                  options={CLASSES}
+                />
+                <Picker
+                  id="board"
+                  label="Board"
+                  value={board}
+                  onChange={setBoard}
+                  options={BOARDS}
+                />
               </>
             ) : (
               <>
-                <Picker id="course" label="Course" value={course} onChange={setCourse} options={COURSES} />
-                <Picker id="degree" label="Degree" value={degree} onChange={setDegree} options={DEGREES} />
+                <Picker
+                  id="course"
+                  label="Course"
+                  value={course}
+                  onChange={setCourse}
+                  options={COURSES}
+                />
+                <Picker
+                  id="degree"
+                  label="Degree"
+                  value={degree}
+                  onChange={setDegree}
+                  options={DEGREES}
+                />
               </>
             )}
             <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="exam-days">Days until exam (optional)</Label>
+              <Label htmlFor="exam-days">Days until exam</Label>
               <Input
                 id="exam-days"
                 type="number"
                 min={1}
                 max={365}
                 value={examInDays}
-                onChange={(event) => setExamInDays(event.target.value)}
+                onChange={(event) => {
+                  setExamInDays(event.target.value);
+                  setError("");
+                }}
                 className="sm:max-w-44"
               />
             </div>
@@ -412,7 +444,9 @@ function DashboardPage() {
             </p>
             <p className="mt-2 text-sm font-medium opacity-90">
               {currentSubject
-                ? `days until your ${currentSubject.name} exam`
+                ? currentSubject.examInDays === 0
+                  ? `your ${currentSubject.name} exam is today!`
+                  : `day${currentSubject.examInDays === 1 ? "" : "s"} until your ${currentSubject.name} exam`
                 : "Upload a syllabus to start tracking your exam"}
             </p>
           </div>
@@ -461,7 +495,10 @@ function DashboardPage() {
                 <div className="flex items-start justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => setCurrentSubjectId(subject.id)}
+                    onClick={() => {
+                      setCurrentSubjectId(subject.id);
+                      void navigate({ to: "/topics" });
+                    }}
                     className="min-w-0 flex-1 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <p className="truncate font-bold leading-snug">{subject.name}</p>
@@ -476,8 +513,11 @@ function DashboardPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        deleteSubject(subject.id);
-                        toast.success(`Removed ${subject.name}`);
+                        void deleteSubject(subject.id)
+                          .then(() => toast.success(`Removed ${subject.name}`))
+                          .catch((err) =>
+                            toast.error(errorMessage(err, `Could not remove ${subject.name}.`)),
+                          );
                       }}
                       aria-label={`Remove ${subject.name}`}
                       className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
@@ -492,11 +532,60 @@ function DashboardPage() {
                   aria-label={`${subject.name} progress`}
                 />
                 <p className="mt-2 text-xs text-muted-foreground">
-                  {done} of {total} topics done · exam in {subject.examInDays} days
+                  {done} of {total} topics done ·{" "}
+                  {subject.examInDays === 0
+                    ? "exam today"
+                    : `exam in ${subject.examInDays} day${subject.examInDays === 1 ? "" : "s"}`}
                 </p>
                 {subject.fileName ? (
                   <p className="mt-1 truncate text-xs text-muted-foreground">{subject.fileName}</p>
                 ) : null}
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-7 px-2.5 text-xs"
+                    onClick={() => {
+                      setCurrentSubjectId(subject.id);
+                      void navigate({ to: "/topics" });
+                    }}
+                  >
+                    Open
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2.5 text-xs"
+                    onClick={() => {
+                      setCurrentSubjectId(subject.id);
+                      void navigate({ to: "/study-guide" });
+                    }}
+                  >
+                    Guide
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2.5 text-xs"
+                    onClick={() => {
+                      setCurrentSubjectId(subject.id);
+                      void navigate({ to: "/quiz" });
+                    }}
+                  >
+                    Quiz
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2.5 text-xs"
+                    onClick={() => {
+                      setCurrentSubjectId(subject.id);
+                      void navigate({ to: "/chat" });
+                    }}
+                  >
+                    Chat
+                  </Button>
+                </div>
               </div>
             );
           })}

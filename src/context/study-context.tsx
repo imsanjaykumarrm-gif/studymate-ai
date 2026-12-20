@@ -5,12 +5,37 @@ import {
   useEffect,
   useMemo,
   useState,
-  type Dispatch,
   type ReactNode,
-  type SetStateAction,
 } from "react";
+import { toast } from "sonner";
 
-import type { StudentKind, Subject, UploadedPaper } from "@/lib/study-data";
+import {
+  appendChatMessageApi,
+  createChatApi,
+  createPaperApi,
+  createSubjectApi,
+  deleteChatApi,
+  deletePaperApi,
+  deleteSubjectApi,
+  errorMessage,
+  getBootstrap,
+  loginUser,
+  logoutUser,
+  recordQuizAttemptApi,
+  saveProfileApi,
+  setUnauthorizedHandler,
+  signupUser,
+  toggleCompletedApi,
+  updateSubjectApi,
+  type AuthUser,
+} from "@/lib/api";
+import type {
+  QuizAttempt,
+  QuizTopicResult,
+  StudentKind,
+  Subject,
+  UploadedPaper,
+} from "@/lib/study-data";
 
 export type Profile = {
   name: string;
@@ -26,23 +51,52 @@ export type Chat = { id: string; title: string; subjectId: string | null; messag
 type Theme = "light" | "dark";
 
 type StudyState = {
+  authChecked: boolean;
+  authLoading: boolean;
+  user: AuthUser | null;
+  profileCompleted: boolean;
+  login: (email: string, password: string) => Promise<{ profileCompleted: boolean }>;
+  signup: (email: string, password: string) => Promise<{ profileCompleted: boolean }>;
+  logout: () => Promise<void>;
+  refreshData: () => Promise<boolean>;
+
   profile: Profile;
-  saveProfile: (profile: Profile) => void;
+  saveProfile: (profile: Profile) => Promise<void>;
   subjects: Subject[];
   currentSubject: Subject | null;
   setCurrentSubjectId: (id: string) => void;
-  addSubject: (subject: Subject) => void;
-  updateSubject: (id: string, patch: Partial<Subject>) => void;
-  deleteSubject: (id: string) => void;
+  addSubject: (subject: Omit<Subject, "id"> & { id?: string }) => Promise<Subject>;
+  updateSubject: (id: string, patch: Partial<Subject>) => Promise<void>;
+  deleteSubject: (id: string) => Promise<void>;
+
   completed: Record<string, string[]>;
-  toggleCompleted: (subjectId: string, topicId: string) => void;
+  toggleCompleted: (subjectId: string, topicId: string) => Promise<void>;
+
+  quizAttempts: Record<string, QuizAttempt[]>;
   quizScores: Record<string, number[]>;
-  addQuizScore: (subjectId: string, percent: number) => void;
+  addQuizAttempt: (
+    subjectId: string,
+    payload: {
+      percent: number;
+      correct: number;
+      total: number;
+      topicResults: QuizTopicResult[];
+    },
+  ) => Promise<void>;
+
   chats: Chat[];
-  setChats: Dispatch<SetStateAction<Chat[]>>;
+  createChat: (payload: {
+    subjectId: string | null;
+    title: string;
+    messages?: ChatMessage[];
+  }) => Promise<Chat>;
+  appendChatMessage: (chatId: string, message: ChatMessage) => Promise<void>;
+  deleteChat: (chatId: string) => Promise<void>;
+
   papers: UploadedPaper[];
-  addPaper: (paper: UploadedPaper) => void;
-  removePaper: (paperId: string) => void;
+  addPaper: (paper: Omit<UploadedPaper, "id"> & { id?: string }) => Promise<void>;
+  removePaper: (paperId: string) => Promise<void>;
+
   theme: Theme;
   toggleTheme: () => void;
 };
@@ -58,101 +112,193 @@ const DEFAULT_PROFILE: Profile = {
 };
 
 const THEME_KEY = "ssm-theme";
-const STORAGE_KEY = "ssm-study-state-v2";
-
-type PersistedState = {
-  profile?: Profile;
-  subjects?: Subject[];
-  currentId?: string | null;
-  completed?: Record<string, string[]>;
-  quizScores?: Record<string, number[]>;
-  chats?: Chat[];
-  papers?: UploadedPaper[];
-};
-
-function readPersisted(): PersistedState | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === "object" ? (parsed as PersistedState) : null;
-  } catch {
-    return null;
-  }
-}
+const LEGACY_STORAGE_KEY = "ssm-study-state-v2";
 
 export function StudyProvider({ children }: { children: ReactNode }) {
-  const [hydrated, setHydrated] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [profileCompleted, setProfileCompleted] = useState(false);
+
   const [profile, setProfile] = useState<Profile>(DEFAULT_PROFILE);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [completed, setCompleted] = useState<Record<string, string[]>>({});
+  const [quizAttempts, setQuizAttempts] = useState<Record<string, QuizAttempt[]>>({});
   const [quizScores, setQuizScores] = useState<Record<string, number[]>>({});
   const [chats, setChats] = useState<Chat[]>([]);
   const [papers, setPapers] = useState<UploadedPaper[]>([]);
   const [theme, setTheme] = useState<Theme>("light");
 
-  useEffect(() => {
-    if (window.localStorage.getItem(THEME_KEY) === "dark") setTheme("dark");
-    const saved = readPersisted();
-    if (saved) {
-      if (saved.profile) setProfile(saved.profile);
-      if (Array.isArray(saved.subjects)) setSubjects(saved.subjects);
-      if (typeof saved.currentId === "string" || saved.currentId === null) {
-        setCurrentId(saved.currentId);
-      }
-      if (saved.completed && typeof saved.completed === "object") setCompleted(saved.completed);
-      if (saved.quizScores && typeof saved.quizScores === "object") setQuizScores(saved.quizScores);
-      if (Array.isArray(saved.chats)) setChats(saved.chats);
-      if (Array.isArray(saved.papers)) setPapers(saved.papers);
-    }
-    setHydrated(true);
+  const clearUserState = useCallback(() => {
+    setUser(null);
+    setProfileCompleted(false);
+    setProfile(DEFAULT_PROFILE);
+    setSubjects([]);
+    setCurrentId(null);
+    setCompleted({});
+    setQuizAttempts({});
+    setQuizScores({});
+    setChats([]);
+    setPapers([]);
   }, []);
+
+  const applyBootstrap = useCallback((data: Awaited<ReturnType<typeof getBootstrap>>) => {
+    setUser(data.user);
+    setProfile(data.profile ?? DEFAULT_PROFILE);
+    setProfileCompleted(Boolean(data.profileCompleted));
+    setSubjects(Array.isArray(data.subjects) ? data.subjects : []);
+    setCurrentId((prev) => {
+      if (prev && data.subjects.some((s) => s.id === prev)) return prev;
+      return data.subjects[0]?.id ?? null;
+    });
+    setCompleted(data.completed ?? {});
+    setQuizAttempts(data.quizAttempts ?? {});
+    setQuizScores(data.quizScores ?? {});
+    setChats(Array.isArray(data.chats) ? data.chats : []);
+    setPapers(Array.isArray(data.papers) ? data.papers : []);
+  }, []);
+
+  const refreshData = useCallback(async () => {
+    try {
+      const data = await getBootstrap();
+      applyBootstrap(data);
+      return data.profileCompleted;
+    } catch {
+      clearUserState();
+      return false;
+    }
+  }, [applyBootstrap, clearUserState]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      clearUserState();
+    });
+    return () => {
+      setUnauthorizedHandler(null);
+    };
+  }, [clearUserState]);
+
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(THEME_KEY) === "dark") setTheme("dark");
+      // Remove legacy local-only study data so accounts never see stale data
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    } catch {
+      // Ignore storage access errors
+    }
+
+    let active = true;
+    getBootstrap()
+      .then((data) => {
+        if (!active) return;
+        applyBootstrap(data);
+      })
+      .catch(() => {
+        if (!active) return;
+        clearUserState();
+      })
+      .finally(() => {
+        if (active) setAuthChecked(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [applyBootstrap, clearUserState]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
   }, [theme]);
 
-  useEffect(() => {
-    if (!hydrated) return;
-    const payload: PersistedState = {
-      profile,
-      subjects,
-      currentId,
-      completed,
-      quizScores,
-      chats,
-      papers,
-    };
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore storage quota errors gracefully
-    }
-  }, [hydrated, profile, subjects, currentId, completed, quizScores, chats, papers]);
-
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {
       const next = prev === "dark" ? "light" : "dark";
-      window.localStorage.setItem(THEME_KEY, next);
+      try {
+        window.localStorage.setItem(THEME_KEY, next);
+      } catch {
+        // Ignore storage errors
+      }
       return next;
     });
   }, []);
 
-  const saveProfile = useCallback((next: Profile) => {
-    setProfile(next);
+  const login = useCallback(
+    async (email: string, password: string) => {
+      setAuthLoading(true);
+      try {
+        const res = await loginUser(email, password);
+        const data = await getBootstrap();
+        applyBootstrap(data);
+        setAuthChecked(true);
+        return { profileCompleted: res.profileCompleted || data.profileCompleted };
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    [applyBootstrap],
+  );
+
+  const signup = useCallback(
+    async (email: string, password: string) => {
+      setAuthLoading(true);
+      try {
+        const res = await signupUser(email, password);
+        const data = await getBootstrap();
+        applyBootstrap(data);
+        setAuthChecked(true);
+        return { profileCompleted: res.profileCompleted || data.profileCompleted };
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    [applyBootstrap],
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      await logoutUser();
+    } catch {
+      // Still clear client state even if network failed
+    } finally {
+      clearUserState();
+      setAuthChecked(true);
+    }
+  }, [clearUserState]);
+
+  const saveProfile = useCallback(async (next: Profile) => {
+    const res = await saveProfileApi(next);
+    setProfile(res.profile);
+    setProfileCompleted(res.profileCompleted);
   }, []);
 
-  const addSubject = useCallback((subject: Subject) => {
-    setSubjects((prev) => [subject, ...prev]);
-    setCurrentId(subject.id);
+  const addSubject = useCallback(async (subject: Omit<Subject, "id"> & { id?: string }) => {
+    const res = await createSubjectApi(subject);
+    setSubjects((prev) => [res.subject, ...prev]);
+    setCurrentId(res.subject.id);
+    return res.subject;
   }, []);
 
-  const updateSubject = useCallback((id: string, patch: Partial<Subject>) => {
-    setSubjects((prev) => prev.map((subject) => (subject.id === id ? { ...subject, ...patch } : subject)));
+  const updateSubject = useCallback(async (id: string, patch: Partial<Subject>) => {
+    const serverPatch = {
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.examInDays !== undefined ? { examInDays: patch.examInDays } : {}),
+      ...(patch.fileName !== undefined ? { fileName: patch.fileName } : {}),
+      ...(patch.syllabusText !== undefined ? { syllabusText: patch.syllabusText } : {}),
+      ...(patch.topics !== undefined ? { topics: patch.topics } : {}),
+      ...(patch.studyGuide !== undefined ? { studyGuide: patch.studyGuide } : {}),
+      ...(patch.expectedQuestions !== undefined
+        ? { expectedQuestions: patch.expectedQuestions }
+        : {}),
+      ...(patch.quiz !== undefined ? { quiz: patch.quiz } : {}),
+      ...(patch.flashcards !== undefined ? { flashcards: patch.flashcards } : {}),
+    };
+    const res = await updateSubjectApi(id, serverPatch);
+    setSubjects((prev) => prev.map((subject) => (subject.id === id ? res.subject : subject)));
   }, []);
 
-  const deleteSubject = useCallback((id: string) => {
+  const deleteSubject = useCallback(async (id: string) => {
+    await deleteSubjectApi(id);
     setSubjects((prev) => {
       const next = prev.filter((subject) => subject.id !== id);
       setCurrentId((curr) => (curr === id ? (next[0]?.id ?? null) : curr));
@@ -163,41 +309,121 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       delete next[id];
       return next;
     });
+    setQuizAttempts((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     setQuizScores((prev) => {
       const next = { ...prev };
       delete next[id];
       return next;
     });
+    setChats((prev) => prev.filter((chat) => chat.subjectId !== id));
     setPapers((prev) => prev.filter((paper) => paper.subjectId !== id));
   }, []);
 
-  const toggleCompleted = useCallback((subjectId: string, topicId: string) => {
-    setCompleted((prev) => {
-      const list = prev[subjectId] ?? [];
-      return {
+  const toggleCompleted = useCallback(
+    async (subjectId: string, topicId: string) => {
+      const prevList = completed[subjectId] ?? [];
+      const optimisticNext = prevList.includes(topicId)
+        ? prevList.filter((id) => id !== topicId)
+        : [...prevList, topicId];
+
+      setCompleted((prev) => ({
         ...prev,
-        [subjectId]: list.includes(topicId)
-          ? list.filter((id) => id !== topicId)
-          : [...list, topicId],
-      };
-    });
+        [subjectId]: optimisticNext,
+      }));
+
+      try {
+        const res = await toggleCompletedApi(subjectId, topicId, optimisticNext.includes(topicId));
+        setCompleted((prev) => ({
+          ...prev,
+          [subjectId]: res.completedTopicIds,
+        }));
+      } catch (err) {
+        setCompleted((prev) => ({
+          ...prev,
+          [subjectId]: prevList,
+        }));
+        toast.error(errorMessage(err, "Could not save topic progress. Please try again."));
+      }
+    },
+    [completed],
+  );
+
+  const addQuizAttempt = useCallback(
+    async (
+      subjectId: string,
+      payload: {
+        percent: number;
+        correct: number;
+        total: number;
+        topicResults: QuizTopicResult[];
+      },
+    ) => {
+      const res = await recordQuizAttemptApi(subjectId, payload);
+      setQuizAttempts((prev) => ({
+        ...prev,
+        [subjectId]: [...(prev[subjectId] ?? []), res.attempt],
+      }));
+      setQuizScores((prev) => ({
+        ...prev,
+        [subjectId]: [...(prev[subjectId] ?? []), res.attempt.percent],
+      }));
+    },
+    [],
+  );
+
+  const createChat = useCallback(
+    async (payload: { subjectId: string | null; title: string; messages?: ChatMessage[] }) => {
+      const res = await createChatApi(payload);
+      setChats((prev) => [res.chat, ...prev]);
+      return res.chat;
+    },
+    [],
+  );
+
+  const appendChatMessage = useCallback(async (chatId: string, message: ChatMessage) => {
+    setChats((prev) =>
+      prev.map((chat) =>
+        chat.id === chatId ? { ...chat, messages: [...chat.messages, message] } : chat,
+      ),
+    );
+    try {
+      const res = await appendChatMessageApi(chatId, message);
+      setChats((prev) => prev.map((chat) => (chat.id === chatId ? res.chat : chat)));
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not save chat message."));
+    }
   }, []);
 
-  const addQuizScore = useCallback((subjectId: string, percent: number) => {
-    setQuizScores((prev) => ({ ...prev, [subjectId]: [...(prev[subjectId] ?? []), percent] }));
+  const deleteChat = useCallback(async (chatId: string) => {
+    await deleteChatApi(chatId);
+    setChats((prev) => prev.filter((chat) => chat.id !== chatId));
   }, []);
 
-  const addPaper = useCallback((paper: UploadedPaper) => {
-    setPapers((prev) => [paper, ...prev]);
+  const addPaper = useCallback(async (paper: Omit<UploadedPaper, "id"> & { id?: string }) => {
+    const res = await createPaperApi(paper);
+    setPapers((prev) => [res.paper, ...prev]);
   }, []);
 
-  const removePaper = useCallback((paperId: string) => {
+  const removePaper = useCallback(async (paperId: string) => {
+    await deletePaperApi(paperId);
     setPapers((prev) => prev.filter((paper) => paper.id !== paperId));
   }, []);
 
   const value = useMemo<StudyState>(() => {
     const currentSubject = subjects.find((s) => s.id === currentId) ?? subjects[0] ?? null;
     return {
+      authChecked,
+      authLoading,
+      user,
+      profileCompleted,
+      login,
+      signup,
+      logout,
+      refreshData,
       profile,
       saveProfile,
       subjects,
@@ -208,10 +434,13 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       deleteSubject,
       completed,
       toggleCompleted,
+      quizAttempts,
       quizScores,
-      addQuizScore,
+      addQuizAttempt,
       chats,
-      setChats,
+      createChat,
+      appendChatMessage,
+      deleteChat,
       papers,
       addPaper,
       removePaper,
@@ -219,6 +448,14 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       toggleTheme,
     };
   }, [
+    authChecked,
+    authLoading,
+    user,
+    profileCompleted,
+    login,
+    signup,
+    logout,
+    refreshData,
     profile,
     saveProfile,
     subjects,
@@ -228,9 +465,13 @@ export function StudyProvider({ children }: { children: ReactNode }) {
     deleteSubject,
     completed,
     toggleCompleted,
+    quizAttempts,
     quizScores,
-    addQuizScore,
+    addQuizAttempt,
     chats,
+    createChat,
+    appendChatMessage,
+    deleteChat,
     papers,
     addPaper,
     removePaper,

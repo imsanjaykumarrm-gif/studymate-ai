@@ -64,6 +64,23 @@ export type UploadedPaper = {
   uploadedAt: string;
 };
 
+export type QuizTopicResult = {
+  topicId?: string;
+  topicTitle: string;
+  correct: number;
+  total: number;
+};
+
+export type QuizAttempt = {
+  id: string;
+  subjectId: string;
+  percent: number;
+  correct: number;
+  total: number;
+  topicResults: QuizTopicResult[];
+  createdAt: string;
+};
+
 export type Subject = {
   id: string;
   name: string;
@@ -73,6 +90,7 @@ export type Subject = {
   klass: string;
   board: string;
   examInDays: number;
+  examDate?: string;
   fileName: string | null;
   syllabusId?: string;
   syllabusText?: string;
