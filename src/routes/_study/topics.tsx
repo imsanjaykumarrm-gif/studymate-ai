@@ -2,13 +2,14 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { Sparkles } from "lucide-react";
 import { useState } from "react";
 
+import { EmptySubjectState } from "@/components/empty-subject";
 import { PageHeader } from "@/components/page-header";
 import { PriorityBadge } from "@/components/priority-badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useStudy } from "@/context/study-context";
 import { pageHead } from "@/lib/seo";
-import { getTopics, sortByPriority, type Priority } from "@/lib/study-data";
+import { sortByPriority, type Priority } from "@/lib/study-data";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_study/topics")({
@@ -22,7 +23,20 @@ const FILTERS: ("All" | Priority)[] = ["All", "High", "Medium", "Low"];
 function TopicsPage() {
   const { currentSubject } = useStudy();
   const [filter, setFilter] = useState<"All" | Priority>("All");
-  const topics = sortByPriority(getTopics(currentSubject)).filter(
+
+  if (!currentSubject || !currentSubject.topics || currentSubject.topics.length === 0) {
+    return (
+      <div>
+        <PageHeader
+          title="Important Topics"
+          description="AI-prioritized topics extracted from your syllabus."
+        />
+        <EmptySubjectState />
+      </div>
+    );
+  }
+
+  const topics = sortByPriority(currentSubject.topics).filter(
     (topic) => filter === "All" || topic.priority === filter,
   );
 
@@ -30,7 +44,7 @@ function TopicsPage() {
     <div>
       <PageHeader
         title="Important Topics"
-        description={`What to focus on in ${currentSubject.name}.`}
+        description={`What to focus on in ${currentSubject.name}, based on your uploaded syllabus.`}
       />
       <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label="Filter by priority">
         {FILTERS.map((item) => (
@@ -63,16 +77,25 @@ function TopicsPage() {
                 <h2 className="min-w-0 font-bold leading-snug">{topic.title}</h2>
                 <PriorityBadge priority={topic.priority} />
               </div>
-              <p className="mt-2 text-sm text-muted-foreground">{topic.summary}</p>
-              <ul className="mt-3 flex-1 list-disc space-y-1 pl-5 text-sm">
-                {topic.points.map((point) => (
-                  <li key={point}>{point}</li>
-                ))}
-              </ul>
+              {topic.reason ? (
+                <p className="mt-2 rounded-lg bg-accent/60 px-3 py-1.5 text-xs font-medium text-accent-foreground">
+                  Why {topic.priority.toLowerCase()} priority: {topic.reason}
+                </p>
+              ) : null}
+              <p className="mt-2.5 text-sm text-muted-foreground">{topic.summary}</p>
+              {topic.points.length > 0 ? (
+                <ul className="mt-3 flex-1 list-disc space-y-1 pl-5 text-sm">
+                  {topic.points.map((point) => (
+                    <li key={point}>{point}</li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="flex-1" />
+              )}
               <Button asChild variant="secondary" size="sm" className="mt-4 self-start">
                 <Link
                   to="/chat"
-                  search={{ ask: `Explain ${topic.title}` }}
+                  search={{ ask: `Explain ${topic.title} from my syllabus` }}
                   aria-label={`Ask AI about ${topic.title}`}
                 >
                   <Sparkles className="h-4 w-4" /> Ask AI

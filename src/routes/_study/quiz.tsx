@@ -1,28 +1,44 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { CheckCircle2, RotateCcw, XCircle } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2, RotateCcw, Sparkles, XCircle } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 
+import { EmptySubjectState } from "@/components/empty-subject";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { useStudy } from "@/context/study-context";
+import { errorMessage, generateQuiz } from "@/lib/api";
 import { pageHead } from "@/lib/seo";
-import { getTopics, scoreQuiz, type Subject } from "@/lib/study-data";
+import { scoreQuiz, type Subject } from "@/lib/study-data";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_study/quiz")({
-  head: () => pageHead("Quiz", "Test yourself with multiple-choice questions and see your score."),
+  head: () => pageHead("Quiz", "Test yourself with AI-generated multiple-choice questions."),
   component: QuizPage,
 });
 
 function QuizPage() {
   const { currentSubject } = useStudy();
+
+  if (
+    !currentSubject ||
+    (!currentSubject.syllabusText && (!currentSubject.topics || currentSubject.topics.length === 0))
+  ) {
+    return (
+      <div>
+        <PageHeader title="Quiz" description="AI-generated multiple-choice questions from your syllabus." />
+        <EmptySubjectState />
+      </div>
+    );
+  }
+
   return (
     <div>
       <PageHeader
         title="Quiz"
-        description={`Multiple-choice questions from ${currentSubject.name}.`}
+        description={`Multiple-choice questions generated from ${currentSubject.name}.`}
       />
       <QuizRunner key={currentSubject.id} subject={currentSubject} />
     </div>
@@ -30,21 +46,94 @@ function QuizPage() {
 }
 
 function QuizRunner({ subject }: { subject: Subject }) {
-  const { addQuizScore } = useStudy();
-  const questions = getTopics(subject);
+  const { updateSubject, addQuizScore } = useStudy();
+  const questions = subject.quiz ?? [];
+
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<(number | null)[]>(() => questions.map(() => null));
   const [finished, setFinished] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
-  const current = questions[index];
-  const picked = answers[index] ?? null;
-  const result = scoreQuiz(questions, answers);
+  const handleGenerate = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await generateQuiz({
+        syllabusText: subject.syllabusText ?? "",
+        subject: subject.name,
+        topics: (subject.topics ?? []).map((topic) => ({
+          id: topic.id,
+          title: topic.title,
+          priority: topic.priority,
+          summary: topic.summary,
+          points: topic.points,
+          ...(topic.reason ? { reason: topic.reason } : {}),
+        })),
+        count: 6,
+      });
+
+      updateSubject(subject.id, { quiz: result.questions });
+      setAnswers(result.questions.map(() => null));
+      setIndex(0);
+      setFinished(false);
+      toast.success(`Generated ${result.questions.length} quiz questions`);
+    } catch (err) {
+      const msg = errorMessage(err, "Could not generate quiz questions. Please try again.");
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const restart = () => {
     setAnswers(questions.map(() => null));
     setIndex(0);
     setFinished(false);
   };
+
+  if (loading) {
+    return (
+      <Card className="mx-auto flex max-w-2xl flex-col items-center justify-center p-10 text-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <p className="mt-4 font-bold">Generating your quiz…</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Creating multiple-choice questions from your {subject.name} syllabus.
+        </p>
+      </Card>
+    );
+  }
+
+  if (questions.length === 0) {
+    return (
+      <Card className="mx-auto flex max-w-2xl flex-col items-center justify-center p-8 text-center sm:p-10">
+        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
+          <Sparkles className="h-6 w-6" />
+        </span>
+        <h2 className="mt-4 text-lg font-bold">Ready to test yourself?</h2>
+        <p className="mt-1 max-w-md text-sm text-muted-foreground">
+          Generate a fresh set of multiple-choice questions based on your {subject.name} topics.
+        </p>
+        {error ? (
+          <p
+            role="alert"
+            className="mt-4 flex items-start gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-left text-sm font-medium text-destructive"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </p>
+        ) : null}
+        <Button onClick={() => void handleGenerate()} className="mt-5">
+          <Sparkles className="h-4 w-4" /> Generate Quiz
+        </Button>
+      </Card>
+    );
+  }
+
+  const current = questions[index];
+  const picked = answers[index] ?? null;
+  const result = scoreQuiz(questions, answers);
 
   if (finished) {
     return (
@@ -59,7 +148,10 @@ function QuizRunner({ subject }: { subject: Subject }) {
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
             <Button onClick={restart}>
-              <RotateCcw className="h-4 w-4" /> Try again
+              <RotateCcw className="h-4 w-4" /> Retake quiz
+            </Button>
+            <Button variant="secondary" onClick={() => void handleGenerate()}>
+              <Sparkles className="h-4 w-4" /> New AI quiz
             </Button>
             <Button asChild variant="outline">
               <Link to="/study-guide">Revise in Study Guide</Link>
@@ -89,6 +181,9 @@ function QuizRunner({ subject }: { subject: Subject }) {
                     ? ` · You chose: ${question.options[chosen] ?? ""}`
                     : ""}
                 </p>
+                {question.explanation ? (
+                  <p className="mt-1.5 pl-6 text-xs text-muted-foreground">{question.explanation}</p>
+                ) : null}
               </Card>
             );
           })}
@@ -101,62 +196,80 @@ function QuizRunner({ subject }: { subject: Subject }) {
   const last = index === questions.length - 1;
 
   return (
-    <Card className="mx-auto max-w-2xl p-5 sm:p-7">
-      <div className="flex items-center justify-between gap-3 text-sm font-semibold text-muted-foreground">
-        <span>
-          Question {index + 1} of {questions.length}
-        </span>
-        <span className="truncate">{current.title}</span>
+    <div className="mx-auto max-w-2xl space-y-4">
+      <div className="flex justify-end">
+        <Button variant="outline" size="sm" onClick={() => void handleGenerate()}>
+          <Sparkles className="h-4 w-4" /> Generate new quiz
+        </Button>
       </div>
-      <Progress
-        className="mt-3"
-        value={((index + 1) / questions.length) * 100}
-        aria-label="Quiz progress"
-      />
-      <h2 className="mt-6 text-lg font-bold leading-snug">{current.question}</h2>
-      <div className="mt-4 space-y-2.5" role="radiogroup" aria-label="Answer options">
-        {current.options.map((option, i) => (
-          <button
-            key={option}
-            type="button"
-            role="radio"
-            aria-checked={picked === i}
-            onClick={() => setAnswers((prev) => prev.map((value, j) => (j === index ? i : value)))}
-            className={cn(
-              "flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm font-medium outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-              picked === i ? "border-primary bg-accent text-accent-foreground" : "bg-card hover:bg-accent/60",
-            )}
-          >
-            <span
+      {error ? (
+        <p
+          role="alert"
+          className="flex items-start gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </p>
+      ) : null}
+      <Card className="p-5 sm:p-7">
+        <div className="flex items-center justify-between gap-3 text-sm font-semibold text-muted-foreground">
+          <span>
+            Question {index + 1} of {questions.length}
+          </span>
+          <span className="truncate">{current.topicTitle}</span>
+        </div>
+        <Progress
+          className="mt-3"
+          value={((index + 1) / questions.length) * 100}
+          aria-label="Quiz progress"
+        />
+        <h2 className="mt-6 text-lg font-bold leading-snug">{current.question}</h2>
+        <div className="mt-4 space-y-2.5" role="radiogroup" aria-label="Answer options">
+          {current.options.map((option, i) => (
+            <button
+              key={`${current.id}-${i}`}
+              type="button"
+              role="radio"
+              aria-checked={picked === i}
+              onClick={() => setAnswers((prev) => prev.map((value, j) => (j === index ? i : value)))}
               className={cn(
-                "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-bold",
-                picked === i && "border-primary bg-primary text-primary-foreground",
+                "flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm font-medium outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                picked === i
+                  ? "border-primary bg-accent text-accent-foreground"
+                  : "bg-card hover:bg-accent/60",
               )}
             >
-              {String.fromCharCode(65 + i)}
-            </span>
-            {option}
-          </button>
-        ))}
-      </div>
-      <div className="mt-6 flex justify-between gap-2">
-        <Button variant="outline" disabled={index === 0} onClick={() => setIndex(index - 1)}>
-          Back
-        </Button>
-        <Button
-          disabled={picked === null}
-          onClick={() => {
-            if (last) {
-              addQuizScore(subject.id, result.percent);
-              setFinished(true);
-            } else {
-              setIndex(index + 1);
-            }
-          }}
-        >
-          {last ? "Finish quiz" : "Next"}
-        </Button>
-      </div>
-    </Card>
+              <span
+                className={cn(
+                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-bold",
+                  picked === i && "border-primary bg-primary text-primary-foreground",
+                )}
+              >
+                {String.fromCharCode(65 + i)}
+              </span>
+              {option}
+            </button>
+          ))}
+        </div>
+        <div className="mt-6 flex justify-between gap-2">
+          <Button variant="outline" disabled={index === 0} onClick={() => setIndex(index - 1)}>
+            Back
+          </Button>
+          <Button
+            disabled={picked === null}
+            onClick={() => {
+              if (last) {
+                addQuizScore(subject.id, result.percent);
+                setFinished(true);
+              } else {
+                setIndex(index + 1);
+              }
+            }}
+          >
+            {last ? "Finish quiz" : "Next"}
+          </Button>
+        </div>
+      </Card>
+    </div>
   );
 }

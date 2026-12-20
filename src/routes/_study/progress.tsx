@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 
+import { EmptySubjectState } from "@/components/empty-subject";
 import { PageHeader } from "@/components/page-header";
 import { PriorityBadge } from "@/components/priority-badge";
 import { Card } from "@/components/ui/card";
@@ -14,10 +15,10 @@ import {
 } from "@/components/ui/chart";
 import { useStudy } from "@/context/study-context";
 import { pageHead } from "@/lib/seo";
-import { getTopics } from "@/lib/study-data";
 
 export const Route = createFileRoute("/_study/progress")({
-  head: () => pageHead("Progress", "See topics completed, quiz scores and the topics that need more work."),
+  head: () =>
+    pageHead("Progress", "See topics completed, quiz scores and priority topics to revise next."),
   component: ProgressPage,
 });
 
@@ -47,9 +48,19 @@ function Stat({ label, value }: { label: string; value: string }) {
 function ProgressPage() {
   const { subjects, currentSubject, completed, quizScores } = useStudy();
 
+  if (!currentSubject) {
+    return (
+      <div>
+        <PageHeader title="Progress" description="Track your completed topics and quiz scores." />
+        <EmptySubjectState />
+      </div>
+    );
+  }
+
   const topicData = subjects.map((subject) => {
-    const total = getTopics(subject).length;
-    const done = (completed[subject.id] ?? []).length;
+    const topics = subject.topics ?? [];
+    const total = topics.length;
+    const done = topics.filter((topic) => (completed[subject.id] ?? []).includes(topic.id)).length;
     return { subject: shortName(subject.name), completed: done, remaining: total - done };
   });
 
@@ -59,9 +70,12 @@ function ProgressPage() {
     ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length)
     : 0;
 
-  const currentTopics = getTopics(currentSubject);
-  const currentDone = (completed[currentSubject.id] ?? []).length;
-  const weak = [...currentTopics].sort((a, b) => a.mastery - b.mastery).slice(0, 5);
+  const currentTopics = currentSubject.topics ?? [];
+  const doneIds = completed[currentSubject.id] ?? [];
+  const currentDone = currentTopics.filter((topic) => doneIds.includes(topic.id)).length;
+  const remainingHigh = currentTopics.filter(
+    (topic) => topic.priority === "High" && !doneIds.includes(topic.id),
+  );
 
   return (
     <div>
@@ -117,31 +131,25 @@ function ProgressPage() {
         </Card>
 
         <Card className="p-5 lg:col-span-2">
-          <h2 className="font-bold">Weak topics</h2>
-          <p className="text-sm text-muted-foreground">Lowest scores first. Revise these next.</p>
-          <ul className="mt-4 space-y-4">
-            {weak.map((topic) => (
-              <li key={topic.id}>
-                <div className="flex items-center justify-between gap-3 text-sm">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-semibold">{topic.title}</span>
-                    <PriorityBadge priority={topic.priority} />
-                  </span>
-                  <span className="shrink-0 font-bold">{topic.mastery}%</span>
-                </div>
-                <div
-                  className="mt-2 h-3 overflow-hidden rounded-full bg-muted"
-                  role="img"
-                  aria-label={`${topic.title}: ${topic.mastery}% mastered`}
+          <h2 className="font-bold">High-priority topics to finish</h2>
+          <p className="text-sm text-muted-foreground">Focus on these next for maximum marks.</p>
+          {remainingHigh.length === 0 ? (
+            <p className="mt-4 text-sm text-muted-foreground">
+              All high-priority topics in {currentSubject.name} are marked complete!
+            </p>
+          ) : (
+            <ul className="mt-4 space-y-3">
+              {remainingHigh.map((topic) => (
+                <li
+                  key={topic.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm"
                 >
-                  <div
-                    className="h-full rounded-full bg-gradient-primary"
-                    style={{ width: `${topic.mastery}%` }}
-                  />
-                </div>
-              </li>
-            ))}
-          </ul>
+                  <span className="min-w-0 truncate font-semibold">{topic.title}</span>
+                  <PriorityBadge priority={topic.priority} />
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
       </div>
     </div>

@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Info, MessageSquarePlus, Send, Sparkles } from "lucide-react";
+import { AlertCircle, Info, Loader2, MessageSquarePlus, Send, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { z } from "zod";
 
@@ -8,82 +8,152 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useStudy, type ChatMessage } from "@/context/study-context";
-import { answerFor, QUICK_PROMPTS } from "@/lib/ai";
+import { errorMessage, sendChatMessage } from "@/lib/api";
 import { pageHead } from "@/lib/seo";
-import { getTopics } from "@/lib/study-data";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_study/chat")({
   validateSearch: z.object({ ask: z.string().optional() }),
-  head: () => pageHead("AI Chat", "Ask questions about your syllabus and get quick explanations."),
+  head: () => pageHead("AI Chat", "Ask questions about your syllabus and get clear explanations."),
   component: ChatPage,
 });
+
+const SYLLABUS_PROMPTS = [
+  "Summarize my syllabus",
+  "Explain each topic briefly",
+  "What should I study first?",
+];
+
+const GENERAL_PROMPTS = [
+  "How can I revise effectively for exams?",
+  "Explain active recall simply",
+  "Tips for writing high-scoring long answers",
+];
 
 function ChatPage() {
   const { ask } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { currentSubject, chats, setChats } = useStudy();
-  const topics = getTopics(currentSubject);
+  const { profile, currentSubject, chats, setChats } = useStudy();
+
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  const [typing, setTyping] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const handledAsk = useRef<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
-  const messages: ChatMessage[] = chats.find((chat) => chat.id === activeId)?.messages ?? [];
+  const visibleChats = currentSubject
+    ? chats.filter((chat) => chat.subjectId === currentSubject.id || chat.subjectId === null)
+    : chats;
 
-  const addMessage = (chatId: string, message: ChatMessage) =>
+  const activeChat = chats.find((chat) => chat.id === activeId);
+  const messages: ChatMessage[] = activeChat?.messages ?? [];
+
+  const appendMessage = (chatId: string, message: ChatMessage) =>
     setChats((prev) =>
       prev.map((chat) =>
         chat.id === chatId ? { ...chat, messages: [...chat.messages, message] } : chat,
       ),
     );
 
-  const send = (text: string, startNew = false) => {
+  const send = async (text: string, startNew = false) => {
     const prompt = text.trim();
-    if (!prompt) return;
+    if (!prompt || loading) return;
+
+    setError("");
     let chatId = startNew ? null : activeId;
+    let historyBefore: ChatMessage[] = [];
+
     if (!chatId) {
       const id = `chat-${Date.now()}`;
       chatId = id;
-      setChats((prev) => [{ id, title: prompt.slice(0, 48), messages: [] }, ...prev]);
+      setChats((prev) => [
+        {
+          id,
+          title: prompt.slice(0, 48),
+          subjectId: currentSubject?.id ?? null,
+          messages: [],
+        },
+        ...prev,
+      ]);
       setActiveId(id);
+    } else {
+      historyBefore = chats.find((chat) => chat.id === chatId)?.messages ?? [];
     }
+
     const target = chatId;
-    addMessage(target, { role: "user", text: prompt });
+    appendMessage(target, { role: "user", text: prompt });
     setDraft("");
-    setTyping(true);
-    const reply = answerFor(prompt, currentSubject, topics);
-    window.setTimeout(() => {
-      addMessage(target, { role: "ai", text: reply });
-      setTyping(false);
-    }, 700);
+    setLoading(true);
+
+    try {
+      const topicsPayload = (currentSubject?.topics ?? []).map((topic) => ({
+        title: topic.title,
+        priority: topic.priority,
+        summary: topic.summary,
+        points: topic.points,
+        ...(topic.reason ? { reason: topic.reason } : {}),
+      }));
+
+      const { reply } = await sendChatMessage({
+        message: prompt,
+        history: historyBefore.slice(-16),
+        syllabusText: currentSubject?.syllabusText ?? "",
+        subject: currentSubject?.name ?? "",
+        kind: currentSubject?.kind ?? profile.kind,
+        course: currentSubject?.course ?? "",
+        degree: currentSubject?.degree ?? "",
+        klass: currentSubject?.klass ?? "",
+        board: currentSubject?.board ?? "",
+        topics: topicsPayload,
+      });
+
+      appendMessage(target, { role: "ai", text: reply });
+    } catch (err) {
+      const msg = errorMessage(err, "Could not get a reply from the AI. Please try again.");
+      setError(msg);
+      appendMessage(target, { role: "ai", text: `Sorry, I couldn't respond: ${msg}` });
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     if (!ask || handledAsk.current === ask) return;
     handledAsk.current = ask;
-    send(ask, true);
+    void send(ask, true);
     void navigate({ to: "/chat", search: {}, replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "nearest" });
-  }, [messages.length, typing]);
+  }, [messages.length, loading]);
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    send(draft);
+    void send(draft);
   };
+
+  const quickPrompts = currentSubject?.syllabusText ? SYLLABUS_PROMPTS : GENERAL_PROMPTS;
 
   return (
     <div>
       <PageHeader
         title="AI Chat"
-        description={`Ask anything about ${currentSubject.name}.`}
+        description={
+          currentSubject
+            ? `Ask questions about ${currentSubject.name} or any general academic topic.`
+            : "Ask any general study or academic question, or upload a syllabus on the Dashboard."
+        }
         action={
-          <Button variant="outline" onClick={() => setActiveId(null)}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setActiveId(null);
+              setError("");
+            }}
+          >
             <MessageSquarePlus className="h-4 w-4" /> New chat
           </Button>
         }
@@ -93,40 +163,63 @@ function ChatPage() {
           <h2 className="px-2 pb-2 pt-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">
             Saved chats
           </h2>
-          <ul className="space-y-1">
-            {chats.map((chat) => (
-              <li key={chat.id}>
-                <button
-                  type="button"
-                  onClick={() => setActiveId(chat.id)}
-                  aria-current={chat.id === activeId}
-                  className={cn(
-                    "w-full truncate rounded-lg px-3 py-2 text-left text-sm font-medium outline-hidden transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
-                    chat.id === activeId && "bg-accent text-accent-foreground",
-                  )}
-                >
-                  {chat.title}
-                </button>
-              </li>
-            ))}
-          </ul>
+          {visibleChats.length === 0 ? (
+            <p className="px-2 py-3 text-xs text-muted-foreground">
+              Your conversations will appear here.
+            </p>
+          ) : (
+            <ul className="space-y-1">
+              {visibleChats.map((chat) => (
+                <li key={chat.id} className="group flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveId(chat.id);
+                      setError("");
+                    }}
+                    aria-current={chat.id === activeId}
+                    className={cn(
+                      "min-w-0 flex-1 truncate rounded-lg px-3 py-2 text-left text-sm font-medium outline-hidden transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
+                      chat.id === activeId && "bg-accent text-accent-foreground",
+                    )}
+                  >
+                    {chat.title}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete chat ${chat.title}`}
+                    onClick={() => {
+                      setChats((prev) => prev.filter((item) => item.id !== chat.id));
+                      if (activeId === chat.id) setActiveId(null);
+                    }}
+                    className="rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 focus:opacity-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
 
         <Card className="order-1 flex h-[70vh] min-h-[460px] flex-col overflow-hidden lg:order-2">
           <div className="flex items-center gap-2 border-b bg-accent/60 px-4 py-2.5 text-xs font-medium text-accent-foreground">
             <Info className="h-4 w-4 shrink-0" />
-            Answers are based on your uploaded syllabus
+            {currentSubject?.syllabusText
+              ? "Syllabus questions use only your uploaded syllabus · General study questions welcome"
+              : "No syllabus uploaded yet · Ask general study & academic questions anytime"}
           </div>
 
           <div className="flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
-            {messages.length === 0 && !typing ? (
+            {messages.length === 0 && !loading ? (
               <div className="flex h-full flex-col items-center justify-center text-center">
                 <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-primary text-primary-foreground">
                   <Sparkles className="h-6 w-6" />
                 </span>
                 <p className="mt-3 font-bold">How can I help you study?</p>
                 <p className="mt-1 max-w-xs text-sm text-muted-foreground">
-                  Type a question or pick one of the quick buttons below.
+                  Ask about your syllabus, request topic-by-topic explanations, or ask any academic
+                  question.
                 </p>
               </div>
             ) : null}
@@ -148,24 +241,36 @@ function ChatPage() {
                 </p>
               </div>
             ))}
-            {typing ? (
+            {loading ? (
               <div className="flex justify-start">
-                <p className="rounded-2xl rounded-bl-md bg-muted px-4 py-2.5 text-sm text-muted-foreground">
-                  Thinking…
+                <p className="flex items-center gap-2 rounded-2xl rounded-bl-md bg-muted px-4 py-2.5 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Thinking…
                 </p>
               </div>
             ) : null}
             <div ref={bottom} />
           </div>
 
+          {error ? (
+            <p
+              role="alert"
+              className="mx-3 mb-2 flex items-start gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{error}</span>
+            </p>
+          ) : null}
+
           <div className="border-t p-3">
             <div className="mb-2 flex flex-wrap gap-2">
-              {QUICK_PROMPTS.map((prompt) => (
+              {quickPrompts.map((prompt) => (
                 <button
                   key={prompt}
                   type="button"
-                  disabled={typing}
-                  onClick={() => send(prompt)}
+                  disabled={loading}
+                  onClick={() => {
+                    void send(prompt);
+                  }}
                   className="rounded-full border bg-card px-3 py-1.5 text-xs font-semibold outline-hidden transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                 >
                   {prompt}
@@ -176,11 +281,18 @@ function ChatPage() {
               <Input
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
-                placeholder="Type your question…"
+                placeholder="Ask a study or syllabus question…"
                 aria-label="Message"
+                disabled={loading}
                 className="h-11"
               />
-              <Button type="submit" size="icon" className="h-11 w-11 shrink-0" disabled={typing || !draft.trim()} aria-label="Send message">
+              <Button
+                type="submit"
+                size="icon"
+                className="h-11 w-11 shrink-0"
+                disabled={loading || !draft.trim()}
+                aria-label="Send message"
+              >
                 <Send className="h-4 w-4" />
               </Button>
             </form>

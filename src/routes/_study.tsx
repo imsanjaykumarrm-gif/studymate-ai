@@ -48,21 +48,27 @@ function StudyLayout() {
               <p className="hidden text-[11px] font-semibold uppercase tracking-wide text-muted-foreground sm:block">
                 Current subject
               </p>
-              <Select value={currentSubject.id} onValueChange={setCurrentSubjectId}>
-                <SelectTrigger
-                  aria-label="Current subject"
-                  className="h-8 w-full max-w-xs border-0 bg-transparent px-0 text-left text-sm font-semibold shadow-none focus:ring-0 sm:h-6 [&>span]:truncate"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {subjects.map((subject) => (
-                    <SelectItem key={subject.id} value={subject.id}>
-                      {subject.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {currentSubject ? (
+                <Select value={currentSubject.id} onValueChange={setCurrentSubjectId}>
+                  <SelectTrigger
+                    aria-label="Current subject"
+                    className="h-8 w-full max-w-xs border-0 bg-transparent px-0 text-left text-sm font-semibold shadow-none focus:ring-0 sm:h-6 [&>span]:truncate"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {subjects.map((subject) => (
+                      <SelectItem key={subject.id} value={subject.id}>
+                        {subject.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <p className="truncate text-sm font-semibold text-muted-foreground">
+                  No subject yet
+                </p>
+              )}
             </div>
             <ThemeToggle />
             <DropdownMenu>
