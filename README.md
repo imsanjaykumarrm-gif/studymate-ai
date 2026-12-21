@@ -47,12 +47,14 @@ Open `.env` in a text editor and configure your variables:
 ```env
 GEMINI_API_KEY=your_gemini_api_key_here
 GEMINI_MODEL=
+GEMINI_FALLBACK_MODEL=gemini-3.5-flash
 PORT=3001
 JWT_SECRET=your_generated_random_secret_here
 ```
 
 - **`GEMINI_API_KEY`** *(required for AI features)*: Paste your key from Google AI Studio. **Never commit `.env`** (already listed in `.gitignore`).
-- **`GEMINI_MODEL`** *(optional)*: Leave blank to use the default model (`gemini-2.5-flash`), or specify another valid Gemini model name.
+- **`GEMINI_MODEL`** *(optional)*: Leave blank to use the default main model (`gemini-2.5-flash`), or specify another valid Gemini model name.
+- **`GEMINI_FALLBACK_MODEL`** *(optional)*: Backup Gemini model tried once if all retries fail on the main model (defaults to `gemini-3.5-flash`). Set it to an empty value to disable fallback.
 - **`PORT`** *(optional)*: Backend server port. Defaults to `3001` (matching the Vite `/api` proxy).
 - **`JWT_SECRET`** *(required for persistent sessions)*: Strong random string used to sign JWT login cookies. In production it is required; in local development if left blank, a temporary secret is generated per restart and sessions reset when the server restarts.
 
@@ -124,10 +126,18 @@ Stored tables (all scoped by `user_id`):
 | `GET` / `POST` | `/api/papers` | List or save uploaded question papers |
 | `DELETE` | `/api/papers/:id` | Delete a saved question paper |
 | `POST` | `/api/upload` | Upload a PDF (max 10 MB), validate type & header, extract readable text |
-| `POST` | `/api/analyze` | Analyze syllabus text with Gemini (rate-limited) |
-| `POST` | `/api/chat` | Syllabus-aware / general academic chat with Gemini (rate-limited) |
-| `POST` | `/api/quiz` | Generate quiz MCQs with Gemini (rate-limited) |
-| `POST` | `/api/flashcards` | Generate revision flashcards with Gemini (rate-limited) |
+| `POST` | `/api/analyze` | Analyze syllabus text with Gemini — automatically chunks large PDFs (~12,000 chars), merges & deduplicates topics, orders High → Medium → Low, retries, and falls back (rate-limited) |
+| `POST` | `/api/chat` | Syllabus-aware / general academic chat with Gemini with automatic retries and fallback (rate-limited) |
+| `POST` | `/api/quiz` | Generate quiz MCQs across the full chunked syllabus with Gemini (rate-limited) |
+| `POST` | `/api/flashcards` | Generate revision flashcards across the full chunked syllabus with Gemini (rate-limited) |
+
+## AI Reliability & Large Syllabus PDFs
+
+- **Bad JSON retries:** If Gemini returns invalid JSON or a response missing the expected structure, `server/gemini.js` retries up to 2 more times on the main model, explicitly reminding the model to return only valid JSON.
+- **Busy / rate-limit retries:** If Gemini returns an overloaded, `503`, or `429` error, the backend retries up to 2 times with increasing delays (`1s`, then `2.5s`).
+- **Fallback model:** If all retries fail on `GEMINI_MODEL`, the backend tries once with `GEMINI_FALLBACK_MODEL` (`gemini-3.5-flash` in `.env.example`).
+- **Chunking for big PDFs:** Instead of truncating long syllabi to 50,000 characters (or 30,000 for quizzes/flashcards), `/api/analyze`, `/api/quiz`, and `/api/flashcards` split long syllabus text into chunks of ~12,000 characters (`server/chunking.js`), process every section, and merge the results — removing duplicate topics, keeping `High` → `Medium` → `Low` priority order, assigning unique IDs, and balancing quiz questions and flashcards across the entire syllabus.
+- **Friendly errors & progress messages:** Raw technical errors are never shown to students. If retries and fallback all fail, the app shows `"The AI is busy right now. Please try again in a minute."`. While generating on the Dashboard, students see step-by-step progress messages (starting with `"Reading your syllabus..."`).
 
 ## Available Scripts
 

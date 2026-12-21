@@ -18,14 +18,24 @@ import {
   signSessionToken,
   verifyPassword,
 } from "./auth.js";
+import {
+  DEFAULT_CHUNK_SIZE,
+  mergeAnalysisResults,
+  mergeFlashcardResults,
+  mergeQuizResults,
+  splitTextIntoChunks,
+} from "./chunking.js";
 import { createDataRouter } from "./data-routes.js";
 import { getDb, getDbPath } from "./db.js";
 import {
   AiServiceError,
+  BUSY_ERROR_MESSAGE,
   generateJson,
   generateText,
   getGeminiModel,
+  isAuthOrConfigError,
   isGeminiConfigured,
+  isSafetyError,
   sanitizeSecret,
 } from "./gemini.js";
 import {
@@ -47,7 +57,6 @@ import {
 dotenv.config({ quiet: true });
 
 const PORT = Number(process.env.PORT) || 3001;
-const PRIORITY_ORDER = { High: 0, Medium: 1, Low: 2 };
 const MAX_STORED_DOCS = 50;
 
 // In-memory store for uploaded documents (scoped per user, capped to prevent unbounded growth)
@@ -59,13 +68,6 @@ function storeDocument(doc) {
     if (oldestKey) uploadedDocs.delete(oldestKey);
   }
   uploadedDocs.set(doc.id, doc);
-}
-
-function normalizePriority(value) {
-  const v = String(value ?? "").trim().toLowerCase();
-  if (v === "high") return "High";
-  if (v === "low") return "Low";
-  return "Medium";
 }
 
 function buildContextLabel({ kind, course, degree, klass, board }) {
@@ -331,24 +333,33 @@ export function createApp() {
 
     const { syllabusText, subject, kind, course, degree, klass, board } = parsed.data;
     const levelLabel = buildContextLabel({ kind, course, degree, klass, board });
-    const trimmedSyllabus = syllabusText.slice(0, 50000);
+    const chunks = splitTextIntoChunks(syllabusText, DEFAULT_CHUNK_SIZE);
+    const isMultiChunk = chunks.length > 1;
 
     const systemInstruction = `You are an expert academic tutor and exam strategist helping students prepare from their real syllabus.
 Return ONLY valid JSON matching the exact requested structure. Do not include markdown fences or extra text.
 Base every topic, study guide item, and expected exam question strictly on the provided syllabus text. Never invent unrelated chapters.`;
 
-    const prompt = `Analyze the following syllabus and produce structured study material.
+    const topicRange = isMultiChunk ? "4 to 6" : "6 to 12";
+    const questionRange = isMultiChunk ? "3 to 5" : "8 to 12";
+
+    const chunkResults = [];
+    let lastError = null;
+
+    for (let i = 0; i < chunks.length; i += 1) {
+      const chunkLabel = isMultiChunk ? `\nSyllabus section: Part ${i + 1} of ${chunks.length}` : "";
+      const prompt = `Analyze the following syllabus${isMultiChunk ? " section" : ""} and produce structured study material.
 
 Subject: ${subject}
-Academic context: ${levelLabel}
+Academic context: ${levelLabel}${chunkLabel}
 
 SYLLABUS TEXT:
 """
-${trimmedSyllabus}
+${chunks[i]}
 """
 
 Return a JSON object with exactly these three keys:
-1. "topics": an array of 6 to 12 important topics from the syllabus (cover all major units). Each item must have:
+1. "topics": an array of ${topicRange} important topics from this syllabus${isMultiChunk ? " section" : " (cover all major units)"}. Each item must have:
    - "id": short unique slug string (e.g. "topic-1")
    - "title": concise topic name
    - "priority": exactly one of "High", "Medium", or "Low"
@@ -365,7 +376,7 @@ Return a JSON object with exactly these three keys:
    - "points": array of 3 to 5 key bullets
    - "estimatedTime": short estimate like "45 mins" or "1 hour"
    - "tips": 1 practical study or exam-writing tip
-3. "expectedQuestions": an array of 8 to 12 likely important exam questions directly grounded in the syllabus. Each item must have:
+3. "expectedQuestions": an array of ${questionRange} likely important exam questions directly grounded in this syllabus${isMultiChunk ? " section" : ""}. Each item must have:
    - "id": short unique string (e.g. "eq-1")
    - "question": the full exam question
    - "topicTitle": the related topic title
@@ -373,101 +384,43 @@ Return a JSON object with exactly these three keys:
    - "marks": realistic integer mark value (e.g. 2, 5, 10, or 13)
    - "type": exactly one of "Long Answer", "Short Answer", or "Problem"`;
 
-    const raw = await generateJson({
-      systemInstruction,
-      prompt,
-      temperature: 0.25,
-      maxOutputTokens: 8192,
+      try {
+        const raw = await generateJson({
+          systemInstruction,
+          prompt,
+          temperature: 0.25,
+          maxOutputTokens: 8192,
+          validate: (data) =>
+            Boolean(
+              data &&
+                Array.isArray(data.topics) &&
+                data.topics.some((item) => item && typeof item.title === "string" && item.title.trim()),
+            ),
+        });
+        chunkResults.push(raw);
+      } catch (error) {
+        if (isAuthOrConfigError(error) || isSafetyError(error) || !isGeminiConfigured()) {
+          throw error;
+        }
+        lastError = error;
+        console.warn(`[analyze] chunk ${i + 1}/${chunks.length} failed after retries`);
+      }
+    }
+
+    if (chunkResults.length === 0) {
+      throw lastError ?? new AiServiceError(BUSY_ERROR_MESSAGE, 503);
+    }
+
+    const { topics, studyGuide, expectedQuestions } = mergeAnalysisResults(chunkResults, {
+      subject,
     });
 
-    const rawTopics = Array.isArray(raw?.topics) ? raw.topics : [];
-    if (rawTopics.length === 0) {
+    if (topics.length === 0) {
       throw new AiServiceError(
         "Could not identify topics from the uploaded syllabus. Please make sure the PDF contains syllabus content.",
         422,
       );
     }
-
-    const topics = rawTopics
-      .filter((item) => item && typeof item.title === "string" && item.title.trim())
-      .map((item, idx) => ({
-        id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : `topic-${idx + 1}`,
-        title: item.title.trim().slice(0, 180),
-        priority: normalizePriority(item.priority),
-        reason:
-          typeof item.reason === "string" && item.reason.trim()
-            ? item.reason.trim()
-            : "Key concept highlighted in the syllabus.",
-        summary:
-          typeof item.summary === "string" && item.summary.trim()
-            ? item.summary.trim()
-            : "Review the core concepts and definitions for this topic.",
-        points: Array.isArray(item.points)
-          ? item.points
-              .map((p) => String(p ?? "").trim())
-              .filter(Boolean)
-              .slice(0, 6)
-          : [],
-        mastery: 0,
-      }));
-
-    const rawGuide = Array.isArray(raw?.studyGuide) && raw.studyGuide.length > 0 ? raw.studyGuide : topics;
-    const studyGuide = rawGuide
-      .filter((item) => item && typeof item.title === "string" && item.title.trim())
-      .map((item, idx) => ({
-        topicId:
-          typeof item.topicId === "string" && item.topicId.trim()
-            ? item.topicId.trim()
-            : typeof item.id === "string" && item.id.trim()
-              ? item.id.trim()
-              : `topic-${idx + 1}`,
-        title: item.title.trim().slice(0, 180),
-        priority: normalizePriority(item.priority),
-        reason:
-          typeof item.reason === "string" && item.reason.trim()
-            ? item.reason.trim()
-            : "Important area from your syllabus.",
-        summary:
-          typeof item.summary === "string" && item.summary.trim()
-            ? item.summary.trim()
-            : "Focus on core concepts, definitions, and examples.",
-        points: Array.isArray(item.points)
-          ? item.points
-              .map((p) => String(p ?? "").trim())
-              .filter(Boolean)
-              .slice(0, 6)
-          : [],
-        estimatedTime:
-          typeof item.estimatedTime === "string" && item.estimatedTime.trim()
-            ? item.estimatedTime.trim()
-            : "45 mins",
-        tips:
-          typeof item.tips === "string" && item.tips.trim()
-            ? item.tips.trim()
-            : "Practice writing key points clearly and concisely.",
-      }))
-      .sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority])
-      .map((item, idx) => ({ ...item, order: idx + 1 }));
-
-    const allowedTypes = new Set(["Long Answer", "Short Answer", "Problem"]);
-    const rawQuestions = Array.isArray(raw?.expectedQuestions) ? raw.expectedQuestions : [];
-    const expectedQuestions = rawQuestions
-      .filter((q) => q && typeof q.question === "string" && q.question.trim())
-      .map((q, idx) => ({
-        id: typeof q.id === "string" && q.id.trim() ? q.id.trim() : `eq-${idx + 1}`,
-        question: q.question.trim(),
-        topicTitle:
-          typeof q.topicTitle === "string" && q.topicTitle.trim()
-            ? q.topicTitle.trim()
-            : topics[0]?.title ?? subject,
-        priority: normalizePriority(q.priority),
-        marks:
-          Number.isFinite(Number(q.marks)) && Number(q.marks) > 0 && Number(q.marks) <= 100
-            ? Math.round(Number(q.marks))
-            : 10,
-        type: allowedTypes.has(q.type) ? q.type : "Long Answer",
-      }))
-      .sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]);
 
     return res.json({ topics, studyGuide, expectedQuestions });
   });
@@ -549,14 +502,23 @@ ${topicSummary ? `\nExtracted Important Topics:\n${topicSummary}` : ""}`;
       )
       .join("\n");
 
+    const chunks = syllabusText ? splitTextIntoChunks(syllabusText, DEFAULT_CHUNK_SIZE) : [""];
+    const isMultiChunk = chunks.length > 1;
+    const perChunkCount = isMultiChunk ? Math.max(2, Math.ceil(count / chunks.length)) : count;
+
     const systemInstruction = `You are an expert exam question writer. Return ONLY valid JSON with no markdown fences or extra text.
 Every question must be strictly based on the provided subject topics and syllabus.`;
 
-    const prompt = `Generate ${count} multiple-choice questions (MCQs) for exam preparation.
+    const chunkLists = [];
+    let lastError = null;
 
-Subject: ${subject}
+    for (let i = 0; i < chunks.length; i += 1) {
+      const chunkText = chunks[i];
+      const prompt = `Generate ${perChunkCount} multiple-choice questions (MCQs) for exam preparation.
+
+Subject: ${subject}${isMultiChunk ? `\nSyllabus section: Part ${i + 1} of ${chunks.length}` : ""}
 ${topicList ? `\nTopics:\n${topicList}` : ""}
-${syllabusText ? `\nSyllabus excerpt:\n"""\n${syllabusText.slice(0, 30000)}\n"""` : ""}
+${chunkText ? `\nSyllabus ${isMultiChunk ? "section" : "excerpt"}:\n"""\n${chunkText}\n"""` : ""}
 
 Return a JSON object with this exact shape:
 {
@@ -577,48 +539,45 @@ Rules:
 - Exactly 4 distinct, plausible options per question.
 - "answer" must be an integer 0, 1, 2, or 3 matching the index of the correct option.
 - Vary the correct answer index across questions.
-- Prioritize High priority topics while covering the syllabus broadly.`;
+- ${isMultiChunk ? "Focus questions on the concepts covered in THIS syllabus section." : "Prioritize High priority topics while covering the syllabus broadly."}`;
 
-    const raw = await generateJson({
-      systemInstruction,
-      prompt,
-      temperature: 0.4,
-      maxOutputTokens: 4096,
-    });
-    const rawList = Array.isArray(raw?.questions) ? raw.questions : Array.isArray(raw) ? raw : [];
+      try {
+        const raw = await generateJson({
+          systemInstruction,
+          prompt,
+          temperature: 0.4,
+          maxOutputTokens: 4096,
+          validate: (data) => {
+            const list = Array.isArray(data?.questions) ? data.questions : Array.isArray(data) ? data : [];
+            return list.some(
+              (q) =>
+                q &&
+                typeof q.question === "string" &&
+                q.question.trim() &&
+                Array.isArray(q.options) &&
+                q.options.length >= 4,
+            );
+          },
+        });
+        const rawList = Array.isArray(raw?.questions) ? raw.questions : Array.isArray(raw) ? raw : [];
+        chunkLists.push(rawList);
+      } catch (error) {
+        if (isAuthOrConfigError(error) || isSafetyError(error) || !isGeminiConfigured()) {
+          throw error;
+        }
+        lastError = error;
+        console.warn(`[quiz] chunk ${i + 1}/${chunks.length} failed after retries`);
+      }
+    }
 
-    const questions = rawList
-      .filter(
-        (q) =>
-          q &&
-          typeof q.question === "string" &&
-          q.question.trim() &&
-          Array.isArray(q.options) &&
-          q.options.length >= 4,
-      )
-      .map((q, idx) => {
-        const options = q.options.slice(0, 4).map((opt) => String(opt ?? "").trim());
-        const answerNum = Number(q.answer);
-        const answer = Number.isInteger(answerNum) && answerNum >= 0 && answerNum < 4 ? answerNum : 0;
-        return {
-          id: typeof q.id === "string" && q.id.trim() ? q.id.trim() : `q-${idx + 1}`,
-          topicId: typeof q.topicId === "string" && q.topicId.trim() ? q.topicId.trim() : undefined,
-          topicTitle:
-            typeof q.topicTitle === "string" && q.topicTitle.trim()
-              ? q.topicTitle.trim()
-              : topics[idx % Math.max(topics.length, 1)]?.title ?? subject,
-          question: q.question.trim(),
-          options,
-          answer,
-          explanation:
-            typeof q.explanation === "string" && q.explanation.trim()
-              ? q.explanation.trim()
-              : `The correct answer is ${options[answer]}.`,
-        };
-      });
+    if (chunkLists.length === 0) {
+      throw lastError ?? new AiServiceError(BUSY_ERROR_MESSAGE, 503);
+    }
+
+    const questions = mergeQuizResults(chunkLists, { count, topics, subject });
 
     if (questions.length === 0) {
-      throw new AiServiceError("Could not generate quiz questions. Please try again.", 502);
+      throw new AiServiceError(BUSY_ERROR_MESSAGE, 503);
     }
 
     return res.json({ questions });
@@ -644,14 +603,23 @@ Rules:
       )
       .join("\n");
 
+    const chunks = syllabusText ? splitTextIntoChunks(syllabusText, DEFAULT_CHUNK_SIZE) : [""];
+    const isMultiChunk = chunks.length > 1;
+    const perChunkCount = isMultiChunk ? Math.max(2, Math.ceil(count / chunks.length)) : count;
+
     const systemInstruction = `You are an expert study-card creator. Return ONLY valid JSON with no markdown fences or extra text.
 Every flashcard must be concise, accurate, and based strictly on the provided syllabus and topics.`;
 
-    const prompt = `Generate ${count} study flashcards for quick exam revision.
+    const chunkLists = [];
+    let lastError = null;
 
-Subject: ${subject}
+    for (let i = 0; i < chunks.length; i += 1) {
+      const chunkText = chunks[i];
+      const prompt = `Generate ${perChunkCount} study flashcards for quick exam revision.
+
+Subject: ${subject}${isMultiChunk ? `\nSyllabus section: Part ${i + 1} of ${chunks.length}` : ""}
 ${topicList ? `\nTopics:\n${topicList}` : ""}
-${syllabusText ? `\nSyllabus excerpt:\n"""\n${syllabusText.slice(0, 30000)}\n"""` : ""}
+${chunkText ? `\nSyllabus ${isMultiChunk ? "section" : "excerpt"}:\n"""\n${chunkText}\n"""` : ""}
 
 Return a JSON object with this exact shape:
 {
@@ -667,40 +635,49 @@ Return a JSON object with this exact shape:
   ]
 }
 
-Prioritize High priority topics and keep answers easy to recall during revision.`;
+${isMultiChunk ? "Focus flashcards on the concepts covered in THIS syllabus section." : "Prioritize High priority topics and keep answers easy to recall during revision."}`;
 
-    const raw = await generateJson({
-      systemInstruction,
-      prompt,
-      temperature: 0.4,
-      maxOutputTokens: 4096,
-    });
-    const rawList = Array.isArray(raw?.flashcards) ? raw.flashcards : Array.isArray(raw) ? raw : [];
+      try {
+        const raw = await generateJson({
+          systemInstruction,
+          prompt,
+          temperature: 0.4,
+          maxOutputTokens: 4096,
+          validate: (data) => {
+            const list = Array.isArray(data?.flashcards)
+              ? data.flashcards
+              : Array.isArray(data)
+                ? data
+                : [];
+            return list.some(
+              (c) =>
+                c &&
+                typeof c.front === "string" &&
+                c.front.trim() &&
+                typeof c.back === "string" &&
+                c.back.trim(),
+            );
+          },
+        });
+        const rawList = Array.isArray(raw?.flashcards) ? raw.flashcards : Array.isArray(raw) ? raw : [];
+        chunkLists.push(rawList);
+      } catch (error) {
+        if (isAuthOrConfigError(error) || isSafetyError(error) || !isGeminiConfigured()) {
+          throw error;
+        }
+        lastError = error;
+        console.warn(`[flashcards] chunk ${i + 1}/${chunks.length} failed after retries`);
+      }
+    }
 
-    const flashcards = rawList
-      .filter(
-        (c) =>
-          c &&
-          typeof c.front === "string" &&
-          c.front.trim() &&
-          typeof c.back === "string" &&
-          c.back.trim(),
-      )
-      .map((c, idx) => ({
-        id: typeof c.id === "string" && c.id.trim() ? c.id.trim() : `fc-${idx + 1}`,
-        topicTitle:
-          typeof c.topicTitle === "string" && c.topicTitle.trim()
-            ? c.topicTitle.trim()
-            : topics[idx % Math.max(topics.length, 1)]?.title ?? subject,
-        priority: normalizePriority(c.priority),
-        front: c.front.trim(),
-        back: c.back.trim(),
-        hint: typeof c.hint === "string" ? c.hint.trim() : "",
-      }))
-      .sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]);
+    if (chunkLists.length === 0) {
+      throw lastError ?? new AiServiceError(BUSY_ERROR_MESSAGE, 503);
+    }
+
+    const flashcards = mergeFlashcardResults(chunkLists, { count, topics, subject });
 
     if (flashcards.length === 0) {
-      throw new AiServiceError("Could not generate flashcards. Please try again.", 502);
+      throw new AiServiceError(BUSY_ERROR_MESSAGE, 503);
     }
 
     return res.json({ flashcards });

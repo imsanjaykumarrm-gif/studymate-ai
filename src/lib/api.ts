@@ -51,10 +51,17 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       data = null;
     }
   } else {
-    const text = await response.text().catch(() => "");
+    await response.text().catch(() => "");
     if (!response.ok) {
+      const isAiBusy =
+        response.status === 429 ||
+        response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504;
       throw new ApiError(
-        text.trim() || `Request failed (${response.status}). Please try again.`,
+        isAiBusy
+          ? "The AI is busy right now. Please try again in a minute."
+          : "Something went wrong. Please try again.",
         response.status,
       );
     }
@@ -71,13 +78,20 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       unauthorizedHandler();
     }
 
+    const fallbackMsg =
+      response.status === 429 ||
+      response.status === 502 ||
+      response.status === 503 ||
+      response.status === 504
+        ? "The AI is busy right now. Please try again in a minute."
+        : "Something went wrong. Please try again.";
     const message =
       data &&
       typeof data === "object" &&
       "error" in data &&
       typeof (data as { error: unknown }).error === "string"
         ? (data as { error: string }).error
-        : `Request failed (${response.status}). Please try again.`;
+        : fallbackMsg;
     throw new ApiError(message, response.status);
   }
 

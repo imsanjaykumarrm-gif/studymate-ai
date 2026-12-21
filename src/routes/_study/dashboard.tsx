@@ -38,6 +38,13 @@ export const Route = createFileRoute("/_study/dashboard")({
 });
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const GENERATE_STEPS = [
+  "Reading your syllabus...",
+  "Finding important topics...",
+  "Building your study guide...",
+  "Preparing expected questions...",
+  "Almost done organizing your notes...",
+];
 
 function Picker({
   id,
@@ -102,11 +109,25 @@ function DashboardPage() {
   const [uploadError, setUploadError] = useState("");
   const [error, setError] = useState("");
   const [generating, setGenerating] = useState(false);
+  const [progressStep, setProgressStep] = useState(0);
   const [ready, setReady] = useState<string | null>(null);
   const [aiStatus, setAiStatus] = useState<{ checked: boolean; configured: boolean }>({
     checked: false,
     configured: true,
   });
+
+  useEffect(() => {
+    if (!generating) {
+      setProgressStep(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setProgressStep((prev) => (prev < GENERATE_STEPS.length - 1 ? prev + 1 : prev));
+    }, 4000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [generating]);
 
   useEffect(() => {
     let active = true;
@@ -408,8 +429,14 @@ function DashboardPage() {
             ) : (
               <Sparkles className="h-4 w-4" />
             )}
-            {generating ? "Analyzing syllabus…" : "Generate Study Material"}
+            {generating ? GENERATE_STEPS[progressStep] : "Generate Study Material"}
           </Button>
+          {generating && uploadedFile && uploadedFile.charCount > 12000 ? (
+            <p className="mt-2 text-xs text-muted-foreground">
+              Large syllabus detected — we&apos;re reading every section so nothing important is
+              missed.
+            </p>
+          ) : null}
 
           {ready ? (
             <div className="mt-5 rounded-2xl bg-success/10 p-4">
