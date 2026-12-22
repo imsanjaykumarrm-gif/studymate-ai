@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+
 export const DEFAULT_CHUNK_SIZE = 12000;
 export const PRIORITY_ORDER = { High: 0, Medium: 1, Low: 2 };
 
@@ -91,6 +93,71 @@ export function normalizeKey(text) {
   const base = stripped.replace(/[^a-z0-9]+/g, " ").trim();
   if (base.length >= 3) return base;
   return raw.replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+export function makeStableTopicId(title) {
+  const key = normalizeKey(title);
+  const slug = key
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  if (slug.length >= 2) {
+    return `topic-${slug}`;
+  }
+  const hash = crypto
+    .createHash("sha1")
+    .update(String(title ?? "topic").trim().toLowerCase())
+    .digest("hex")
+    .slice(0, 12);
+  return `topic-${hash}`;
+}
+
+export function sanitizeCheckQuestions(rawList, topicId = "topic", maxCount = 2) {
+  const seen = new Set();
+  const out = [];
+  const list = Array.isArray(rawList) ? rawList : [];
+
+  for (let i = 0; i < list.length; i += 1) {
+    const q = list[i];
+    if (!q || typeof q.question !== "string" || !q.question.trim()) continue;
+    if (!Array.isArray(q.options)) continue;
+    const options = q.options
+      .slice(0, 4)
+      .map((opt) => String(opt ?? "").trim())
+      .filter(Boolean);
+    if (options.length < 2) continue;
+
+    const questionText = q.question.trim().slice(0, 1000);
+    const dedupeKey = normalizeKey(questionText);
+    if (!dedupeKey || seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const rawAnswer = Number(q.answer);
+    const answer =
+      Number.isInteger(rawAnswer) && rawAnswer >= 0 && rawAnswer < options.length
+        ? rawAnswer
+        : 0;
+    const explanation =
+      typeof q.explanation === "string" && q.explanation.trim()
+        ? q.explanation.trim().slice(0, 1000)
+        : `The correct answer is ${options[answer]}.`;
+
+    out.push({
+      id: `${topicId}-chk-${out.length + 1}`,
+      question: questionText,
+      options: options.map((opt) => opt.slice(0, 400)),
+      answer,
+      explanation,
+    });
+
+    if (out.length >= maxCount) break;
+  }
+
+  return out;
+}
+
+function mergeCheckQuestions(existing = [], incoming = [], topicId = "topic", maxCount = 2) {
+  return sanitizeCheckQuestions([...(existing ?? []), ...(incoming ?? [])], topicId, maxCount);
 }
 
 function mergePoints(existingPoints = [], incomingPoints = [], maxPoints = 6) {
@@ -191,6 +258,7 @@ export function mergeAnalysisResults(
       const points = Array.isArray(item.points)
         ? item.points.map((p) => String(p ?? "").trim()).filter(Boolean)
         : [];
+      const checkQuestions = sanitizeCheckQuestions(item.checkQuestions, `t${tIdx + 1}`, 2);
 
       const rawId = typeof item.id === "string" && item.id.trim() ? item.id.trim() : `topic-${tIdx + 1}`;
       chunkTopicRefMap.set(`${cIdx}::${rawId}`, key);
@@ -204,6 +272,7 @@ export function mergeAnalysisResults(
           reason: reason || "Key concept highlighted in the syllabus.",
           summary: summary || "Review the core concepts and definitions for this topic.",
           points: mergePoints([], points, 6),
+          checkQuestions,
           mastery: 0,
         });
       } else {
@@ -211,6 +280,12 @@ export function mergeAnalysisResults(
         existing.reason = pickRicherText(existing.reason, reason, existing.reason);
         existing.summary = pickRicherText(existing.summary, summary, existing.summary);
         existing.points = mergePoints(existing.points, points, 6);
+        existing.checkQuestions = mergeCheckQuestions(
+          existing.checkQuestions,
+          checkQuestions,
+          key.slice(0, 32),
+          2,
+        );
       }
     }
 
@@ -235,6 +310,7 @@ export function mergeAnalysisResults(
         points: Array.isArray(item.points)
           ? item.points.map((p) => String(p ?? "").trim()).filter(Boolean)
           : [],
+        checkQuestions: sanitizeCheckQuestions(item.checkQuestions, key.slice(0, 32), 2),
         estimatedTime:
           typeof item.estimatedTime === "string" && item.estimatedTime.trim()
             ? item.estimatedTime.trim()
@@ -249,6 +325,12 @@ export function mergeAnalysisResults(
         prevGuide.reason = pickRicherText(prevGuide.reason, entry.reason, "");
         prevGuide.summary = pickRicherText(prevGuide.summary, entry.summary, "");
         prevGuide.points = mergePoints(prevGuide.points, entry.points, 6);
+        prevGuide.checkQuestions = mergeCheckQuestions(
+          prevGuide.checkQuestions,
+          entry.checkQuestions,
+          key.slice(0, 32),
+          2,
+        );
         prevGuide.estimatedTime = prevGuide.estimatedTime || entry.estimatedTime;
         prevGuide.tips = pickRicherText(prevGuide.tips, entry.tips, "");
       }
@@ -282,19 +364,31 @@ export function mergeAnalysisResults(
     .sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority])
     .slice(0, maxTopics);
 
-  const topics = sortedTopicEntries.map((entry, idx) => ({
-    id: `topic-${idx + 1}`,
-    title: entry.title,
-    priority: entry.priority,
-    reason: entry.reason,
-    summary: entry.summary,
-    points: entry.points,
-    mastery: 0,
-  }));
+  const topics = sortedTopicEntries.map((entry, idx) => {
+    const id = `topic-${idx + 1}`;
+    const g = guideByTopicKey.get(entry.key);
+    const checkQuestions = mergeCheckQuestions(
+      entry.checkQuestions ?? [],
+      g?.checkQuestions ?? [],
+      id,
+      2,
+    );
+    return {
+      id,
+      title: entry.title,
+      priority: entry.priority,
+      reason: entry.reason,
+      summary: entry.summary,
+      points: entry.points,
+      ...(checkQuestions.length > 0 ? { checkQuestions } : {}),
+      mastery: 0,
+    };
+  });
 
   // Build aligned study guide ordered strictly High -> Medium -> Low
   const studyGuide = sortedTopicEntries.map((entry, idx) => {
     const g = guideByTopicKey.get(entry.key);
+    const checkQuestions = topics[idx].checkQuestions ?? [];
     return {
       topicId: topics[idx].id,
       order: idx + 1,
@@ -303,6 +397,7 @@ export function mergeAnalysisResults(
       reason: g?.reason || entry.reason || "Important area from your syllabus.",
       summary: g?.summary || entry.summary || "Focus on core concepts, definitions, and examples.",
       points: mergePoints(entry.points, g?.points ?? [], 6),
+      ...(checkQuestions.length > 0 ? { checkQuestions } : {}),
       estimatedTime: g?.estimatedTime || "45 mins",
       tips: g?.tips || "Practice writing key points clearly and concisely.",
     };
@@ -426,4 +521,269 @@ export function mergeFlashcardResults(
       back: c.back,
       hint: c.hint,
     }));
+}
+
+/**
+ * Merge already-generated per-file study material records into a single
+ * deduplicated combined subject view with stable topic IDs (preserving any
+ * existing topic IDs from `existingTopics` when titles match).
+ */
+export function combineGeneratedFileMaterials(
+  generatedFiles,
+  {
+    subject = "Subject",
+    existingTopics = [],
+    maxTopics = 50,
+    maxQuestions = 60,
+    maxQuiz = 50,
+    maxFlashcards = 60,
+  } = {},
+) {
+  const files = (Array.isArray(generatedFiles) ? generatedFiles : []).filter(Boolean);
+  if (files.length === 0) {
+    return {
+      topics: [],
+      studyGuide: [],
+      expectedQuestions: [],
+      quiz: [],
+      flashcards: [],
+    };
+  }
+
+  // Remember existing topic IDs by normalized title so completed_topics stay linked
+  const existingIdByKey = new Map();
+  const usedIds = new Set();
+  for (const t of Array.isArray(existingTopics) ? existingTopics : []) {
+    if (!t || typeof t.title !== "string" || typeof t.id !== "string") continue;
+    const key = normalizeKey(t.title);
+    const id = t.id.trim();
+    if (key && id && !usedIds.has(id)) {
+      existingIdByKey.set(key, id);
+      usedIds.add(id);
+    }
+  }
+
+  const assignedIds = new Set();
+  function resolveTopicId(key, title) {
+    let candidate = existingIdByKey.get(key) || makeStableTopicId(title);
+    if (!assignedIds.has(candidate)) {
+      assignedIds.add(candidate);
+      return candidate;
+    }
+    let suffix = 2;
+    while (assignedIds.has(`${candidate}-${suffix}`)) {
+      suffix += 1;
+    }
+    const unique = `${candidate}-${suffix}`.slice(0, 120);
+    assignedIds.add(unique);
+    return unique;
+  }
+
+  const topicMap = new Map();
+  const guideByTopicKey = new Map();
+  const questionChunks = [];
+  const quizChunks = [];
+  const flashcardChunks = [];
+
+  for (const file of files) {
+    const fileId = typeof file.id === "string" ? file.id : "";
+    const fileName = typeof file.fileName === "string" ? file.fileName : "";
+    const fileTopics = Array.isArray(file.topics) ? file.topics : [];
+    const fileGuide = Array.isArray(file.studyGuide) ? file.studyGuide : [];
+    const fileQuestions = Array.isArray(file.expectedQuestions) ? file.expectedQuestions : [];
+    const fileQuiz = Array.isArray(file.quiz) ? file.quiz : [];
+    const fileFlashcards = Array.isArray(file.flashcards) ? file.flashcards : [];
+
+    for (const item of fileTopics) {
+      if (!item || typeof item.title !== "string" || !item.title.trim()) continue;
+      const title = item.title.trim().slice(0, 180);
+      const key = normalizeKey(title);
+      if (!key) continue;
+
+      const priority = normalizePriority(item.priority);
+      const reason = typeof item.reason === "string" ? item.reason.trim() : "";
+      const summary = typeof item.summary === "string" ? item.summary.trim() : "";
+      const points = Array.isArray(item.points)
+        ? item.points.map((p) => String(p ?? "").trim()).filter(Boolean)
+        : [];
+      const checkQuestions = sanitizeCheckQuestions(item.checkQuestions, "tmp", 2);
+
+      const existing = topicMap.get(key);
+      if (!existing) {
+        topicMap.set(key, {
+          key,
+          id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : undefined,
+          title,
+          priority,
+          reason: reason || "Key concept highlighted in your study material.",
+          summary: summary || "Review the core concepts and definitions for this topic.",
+          points: mergePoints([], points, 6),
+          checkQuestions,
+          sourceFileIds: fileId ? [fileId] : [],
+          sourceFileNames: fileName ? [fileName] : [],
+        });
+      } else {
+        existing.priority = pickHigherPriority(existing.priority, priority);
+        existing.reason = pickRicherText(existing.reason, reason, existing.reason);
+        existing.summary = pickRicherText(existing.summary, summary, existing.summary);
+        existing.points = mergePoints(existing.points, points, 6);
+        existing.checkQuestions = mergeCheckQuestions(
+          existing.checkQuestions,
+          checkQuestions,
+          "tmp",
+          2,
+        );
+        if (fileId && !existing.sourceFileIds.includes(fileId)) {
+          existing.sourceFileIds.push(fileId);
+        }
+        if (fileName && !existing.sourceFileNames.includes(fileName)) {
+          existing.sourceFileNames.push(fileName);
+        }
+      }
+    }
+
+    for (const item of fileGuide) {
+      if (!item || typeof item.title !== "string" || !item.title.trim()) continue;
+      const key = normalizeKey(item.title);
+      if (!key || !topicMap.has(key)) continue;
+
+      const entry = {
+        reason: typeof item.reason === "string" ? item.reason.trim() : "",
+        summary: typeof item.summary === "string" ? item.summary.trim() : "",
+        points: Array.isArray(item.points)
+          ? item.points.map((p) => String(p ?? "").trim()).filter(Boolean)
+          : [],
+        checkQuestions: sanitizeCheckQuestions(item.checkQuestions, "tmp", 2),
+        estimatedTime:
+          typeof item.estimatedTime === "string" && item.estimatedTime.trim()
+            ? item.estimatedTime.trim()
+            : "",
+        tips: typeof item.tips === "string" ? item.tips.trim() : "",
+      };
+
+      const prev = guideByTopicKey.get(key);
+      if (!prev) {
+        guideByTopicKey.set(key, entry);
+      } else {
+        prev.reason = pickRicherText(prev.reason, entry.reason, "");
+        prev.summary = pickRicherText(prev.summary, entry.summary, "");
+        prev.points = mergePoints(prev.points, entry.points, 6);
+        prev.checkQuestions = mergeCheckQuestions(prev.checkQuestions, entry.checkQuestions, "tmp", 2);
+        prev.estimatedTime = prev.estimatedTime || entry.estimatedTime;
+        prev.tips = pickRicherText(prev.tips, entry.tips, "");
+      }
+    }
+
+    questionChunks.push(fileQuestions);
+    quizChunks.push(fileQuiz);
+    flashcardChunks.push(fileFlashcards);
+  }
+
+  const sortedTopicEntries = Array.from(topicMap.values())
+    .sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority])
+    .slice(0, maxTopics);
+
+  const topicIdByKey = new Map();
+  const topics = sortedTopicEntries.map((entry) => {
+    const id = existingIdByKey.has(entry.key)
+      ? resolveTopicId(entry.key, entry.title)
+      : entry.id && !assignedIds.has(entry.id)
+        ? (assignedIds.add(entry.id), entry.id)
+        : resolveTopicId(entry.key, entry.title);
+    topicIdByKey.set(entry.key, id);
+
+    const g = guideByTopicKey.get(entry.key);
+    const checkQuestions = mergeCheckQuestions(
+      entry.checkQuestions ?? [],
+      g?.checkQuestions ?? [],
+      id,
+      2,
+    );
+
+    return {
+      id,
+      title: entry.title,
+      priority: entry.priority,
+      reason: entry.reason,
+      summary: entry.summary,
+      points: entry.points,
+      ...(checkQuestions.length > 0 ? { checkQuestions } : {}),
+      sourceFileIds: entry.sourceFileIds,
+      sourceFileNames: entry.sourceFileNames,
+      mastery: 0,
+    };
+  });
+
+  const studyGuide = sortedTopicEntries.map((entry, idx) => {
+    const topic = topics[idx];
+    const g = guideByTopicKey.get(entry.key);
+    return {
+      topicId: topic.id,
+      order: idx + 1,
+      title: topic.title,
+      priority: topic.priority,
+      reason: g?.reason || topic.reason || "Important area from your study material.",
+      summary: g?.summary || topic.summary || "Focus on core concepts, definitions, and examples.",
+      points: mergePoints(topic.points, g?.points ?? [], 6),
+      ...(topic.checkQuestions && topic.checkQuestions.length > 0
+        ? { checkQuestions: topic.checkQuestions }
+        : {}),
+      sourceFileIds: topic.sourceFileIds,
+      sourceFileNames: topic.sourceFileNames,
+      estimatedTime: g?.estimatedTime || "45 mins",
+      tips: g?.tips || "Practice writing key points clearly and concisely.",
+    };
+  });
+
+  const allowedTypes = new Set(["Long Answer", "Short Answer", "Problem"]);
+  const cleanedQuestionChunks = questionChunks.map((list) =>
+    list
+      .filter((q) => q && typeof q.question === "string" && q.question.trim())
+      .map((q) => ({
+        question: q.question.trim(),
+        topicTitle:
+          typeof q.topicTitle === "string" && q.topicTitle.trim() ? q.topicTitle.trim() : subject,
+        priority: normalizePriority(q.priority),
+        marks:
+          Number.isFinite(Number(q.marks)) && Number(q.marks) > 0 && Number(q.marks) <= 200
+            ? Math.round(Number(q.marks))
+            : 10,
+        type: allowedTypes.has(q.type) ? q.type : "Long Answer",
+      })),
+  );
+
+  const expectedQuestions = selectBalancedAcrossChunks(
+    cleanedQuestionChunks,
+    maxQuestions,
+    (q) => normalizeKey(q.question),
+  )
+    .sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority])
+    .map((q, idx) => ({
+      id: `eq-${idx + 1}`,
+      question: q.question,
+      topicTitle: q.topicTitle,
+      priority: q.priority,
+      marks: q.marks,
+      type: q.type,
+    }));
+
+  const quiz = mergeQuizResults(quizChunks, { count: maxQuiz, topics, subject }).map((q) => {
+    const matchedKey = normalizeKey(q.topicTitle);
+    const resolvedTopicId = topicIdByKey.get(matchedKey) ?? q.topicId;
+    return resolvedTopicId ? { ...q, topicId: resolvedTopicId } : q;
+  });
+
+  const flashcards = mergeFlashcardResults(flashcardChunks, {
+    count: maxFlashcards,
+    topics,
+    subject,
+  });
+
+  return {
+    topics,
+    studyGuide,
+    expectedQuestions,
+    quiz,
+    flashcards,
+  };
 }

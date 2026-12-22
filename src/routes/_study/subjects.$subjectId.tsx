@@ -21,12 +21,18 @@ import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
+import { PriorityBadge } from "@/components/priority-badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useStudy } from "@/context/study-context";
 import { ApiError, errorMessage } from "@/lib/api";
 import { pageHead } from "@/lib/seo";
-import { subjectMeta, type SubjectFile, type SubjectFileCategory } from "@/lib/study-data";
+import {
+  sortByPriority,
+  subjectMeta,
+  type SubjectFile,
+  type SubjectFileCategory,
+} from "@/lib/study-data";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_study/subjects/$subjectId")({
@@ -96,6 +102,20 @@ function validatePdfFile(file: File): string | null {
   return null;
 }
 
+type MaterialTab = "topics" | "guide" | "questions" | "quiz" | "flashcards";
+
+function FileStatusBadge({ generated }: { generated: boolean }) {
+  return generated ? (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-semibold text-success">
+      <CheckCircle2 className="h-3 w-3" /> Generated
+    </span>
+  ) : (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-semibold text-warning">
+      <Sparkles className="h-3 w-3" /> New
+    </span>
+  );
+}
+
 function SubjectPage() {
   const { subjectId } = Route.useParams();
   const {
@@ -104,6 +124,8 @@ function SubjectPage() {
     uploadSubjectFile,
     deleteSubjectFile,
     generateSubjectMaterial,
+    activeFileIdBySubject,
+    setActiveFileId,
   } = useStudy();
 
   const subject = subjects.find((s) => s.id === subjectId) ?? null;
@@ -119,7 +141,9 @@ function SubjectPage() {
   const [progressStep, setProgressStep] = useState(0);
   const [generateError, setGenerateError] = useState("");
   const [shortContentWarning, setShortContentWarning] = useState("");
-  const [justGenerated, setJustGenerated] = useState(false);
+  const [statusMessage, setStatusMessage] = useState("");
+  const [infoMessage, setInfoMessage] = useState("");
+  const [materialTab, setMaterialTab] = useState<MaterialTab>("topics");
 
   useEffect(() => {
     if (subject) {
@@ -131,7 +155,9 @@ function SubjectPage() {
     setGenerateError("");
     setShortContentWarning("");
     setUploadErrors({});
-    setJustGenerated(false);
+    setStatusMessage("");
+    setInfoMessage("");
+    setMaterialTab("topics");
   }, [subjectId]);
 
   useEffect(() => {
@@ -178,9 +204,42 @@ function SubjectPage() {
   const hasSyllabus = Boolean(syllabusFile || isLegacySyllabus);
   const totalUploadedCount =
     (hasSyllabus ? 1 : 0) + noteFiles.length + (textbookFile ? 1 : 0);
+  const newFiles = files.filter((f) => !f.isGenerated);
+  const generatedFiles = files.filter((f) => Boolean(f.isGenerated));
+  const hasLegacyOnlyGenerated =
+    files.length === 0 && Boolean(subject.isGenerated) && Boolean(subject.topics?.length);
+  const allAlreadyGenerated =
+    (files.length > 0 && newFiles.length === 0) || hasLegacyOnlyGenerated;
   const canGenerate = totalUploadedCount >= 1;
-  const hasGeneratedMaterial = Boolean(subject.topics && subject.topics.length > 0);
-  const totalChars = files.reduce((sum, f) => sum + (f.charCount || 0), 0);
+  const hasCombinedMaterial = Boolean(
+    (subject.topics && subject.topics.length > 0) ||
+      (subject.studyGuide && subject.studyGuide.length > 0) ||
+      (subject.expectedQuestions && subject.expectedQuestions.length > 0) ||
+      (subject.quiz && subject.quiz.length > 0) ||
+      (subject.flashcards && subject.flashcards.length > 0),
+  );
+  const totalChars = newFiles.reduce((sum, f) => sum + (f.charCount || 0), 0);
+
+  const selectedFileId = activeFileIdBySubject[subject.id] ?? null;
+  const selectedFile =
+    selectedFileId !== null ? (files.find((f) => f.id === selectedFileId) ?? null) : null;
+
+  const activeTopics = selectedFile
+    ? sortByPriority(selectedFile.topics ?? [])
+    : sortByPriority(subject.topics ?? []);
+  const activeGuide = selectedFile
+    ? sortByPriority(selectedFile.studyGuide ?? [])
+    : sortByPriority(subject.studyGuide ?? []);
+  const activeQuestions = selectedFile
+    ? sortByPriority(selectedFile.expectedQuestions ?? [])
+    : sortByPriority(subject.expectedQuestions ?? []);
+  const activeQuiz = selectedFile ? (selectedFile.quiz ?? []) : (subject.quiz ?? []);
+  const activeFlashcards = selectedFile
+    ? sortByPriority(selectedFile.flashcards ?? [])
+    : sortByPriority(subject.flashcards ?? []);
+  const activeHasMaterial = selectedFile
+    ? Boolean(selectedFile.isGenerated)
+    : hasCombinedMaterial;
 
   const meta = subjectMeta(subject).replace(/^[ ·]+|[ ·]+$/g, "");
 
@@ -195,9 +254,10 @@ function SubjectPage() {
     setUploadErrors((prev) => ({ ...prev, [category]: "" }));
     setGenerateError("");
     setShortContentWarning("");
-    setJustGenerated(false);
+    setStatusMessage("");
+    setInfoMessage("");
 
-    const filesToUpload = category === "notes" ? picked : [picked[0]];
+    const filesToUpload = category === "notes" ? picked : picked.slice(0, 1);
     setUploadingCategory(category);
 
     let lastErr = "";
@@ -230,6 +290,8 @@ function SubjectPage() {
     setDeletingFileId(file.id);
     setGenerateError("");
     setShortContentWarning("");
+    setStatusMessage("");
+    setInfoMessage("");
     try {
       await deleteSubjectFile(subject.id, file.id);
       toast.success(`Removed ${file.fileName}`);
@@ -245,13 +307,37 @@ function SubjectPage() {
 
     setGenerateError("");
     setShortContentWarning("");
-    setJustGenerated(false);
+    setStatusMessage("");
+    setInfoMessage("");
+
+    if (allAlreadyGenerated) {
+      const msg = "Everything is already generated. Upload a new PDF to generate more study material.";
+      setInfoMessage(msg);
+      toast.info("Everything is already generated.");
+      return;
+    }
+
     setGenerating(true);
 
     try {
-      await generateSubjectMaterial(subject.id);
-      setJustGenerated(true);
-      toast.success(`Study material ready for ${subject.name}`);
+      const result = await generateSubjectMaterial(subject.id);
+      if (result.alreadyGenerated) {
+        const msg =
+          result.message ||
+          "Everything is already generated. Upload a new PDF to generate more study material.";
+        setInfoMessage(msg);
+        toast.info("Everything is already generated.");
+      } else {
+        const count = result.generatedCount ?? 0;
+        const msg =
+          count === 1
+            ? "Generated study material for 1 new file and merged it into the combined view."
+            : count > 1
+              ? `Generated study material for ${count} new files and merged them into the combined view.`
+              : `Study material ready for ${subject.name}`;
+        setStatusMessage(msg);
+        toast.success(msg);
+      }
     } catch (err) {
       const msg = errorMessage(err, "Failed to generate study material. Please try again.");
       if (err instanceof ApiError && err.status === 422) {
@@ -311,10 +397,30 @@ function SubjectPage() {
 
           <div className="mt-4 flex flex-1 flex-col justify-between gap-3">
             {hasRealSyllabusFile && syllabusFile ? (
-              <div className="rounded-xl border bg-muted/40 p-3.5">
+              <div
+                onClick={() => setActiveFileId(subject.id, syllabusFile.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setActiveFileId(subject.id, syllabusFile.id);
+                  }
+                }}
+                aria-pressed={selectedFileId === syllabusFile.id}
+                className={cn(
+                  "cursor-pointer rounded-xl border bg-muted/40 p-3.5 transition-colors hover:border-primary/60",
+                  selectedFileId === syllabusFile.id && "border-primary bg-accent/40 ring-1 ring-primary/30",
+                )}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-start gap-2.5">
-                    <FileCheck2 className="mt-0.5 h-5 w-5 shrink-0 text-success" />
+                    <FileCheck2
+                      className={cn(
+                        "mt-0.5 h-5 w-5 shrink-0",
+                        syllabusFile.isGenerated ? "text-success" : "text-warning",
+                      )}
+                    />
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold" title={syllabusFile.fileName}>
                         {syllabusFile.fileName}
@@ -323,12 +429,18 @@ function SubjectPage() {
                         {syllabusFile.pageCount} page{syllabusFile.pageCount === 1 ? "" : "s"} ·{" "}
                         {syllabusFile.charCount.toLocaleString()} chars
                       </p>
+                      <div className="mt-1.5">
+                        <FileStatusBadge generated={Boolean(syllabusFile.isGenerated)} />
+                      </div>
                     </div>
                   </div>
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void handleDeleteFile(syllabusFile)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleDeleteFile(syllabusFile);
+                    }}
                     aria-label={`Delete syllabus ${syllabusFile.fileName}`}
                     className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
                   >
@@ -341,7 +453,25 @@ function SubjectPage() {
                 </div>
               </div>
             ) : isLegacySyllabus ? (
-              <div className="rounded-xl border border-success/40 bg-success/5 p-3.5">
+              <div
+                onClick={() =>
+                  setActiveFileId(subject.id, syllabusFile ? syllabusFile.id : null)
+                }
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setActiveFileId(subject.id, syllabusFile ? syllabusFile.id : null);
+                  }
+                }}
+                className={cn(
+                  "cursor-pointer rounded-xl border border-success/40 bg-success/5 p-3.5 transition-colors hover:border-primary/60",
+                  syllabusFile &&
+                    selectedFileId === syllabusFile.id &&
+                    "border-primary ring-1 ring-primary/30",
+                )}
+              >
                 <div className="flex items-start gap-2.5">
                   <FileCheck2 className="mt-0.5 h-5 w-5 shrink-0 text-success" />
                   <div className="min-w-0">
@@ -356,6 +486,15 @@ function SubjectPage() {
                         {syllabusFile?.fileName || subject.fileName}
                       </p>
                     ) : null}
+                    <div className="mt-1.5">
+                      <FileStatusBadge
+                        generated={
+                          syllabusFile
+                            ? Boolean(syllabusFile.isGenerated)
+                            : Boolean(subject.isGenerated)
+                        }
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -470,23 +609,48 @@ function SubjectPage() {
                 {noteFiles.map((file) => (
                   <li
                     key={file.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border bg-muted/40 px-3 py-2.5"
+                    onClick={() => setActiveFileId(subject.id, file.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setActiveFileId(subject.id, file.id);
+                      }
+                    }}
+                    aria-pressed={selectedFileId === file.id}
+                    className={cn(
+                      "flex cursor-pointer items-center justify-between gap-2 rounded-xl border bg-muted/40 px-3 py-2.5 transition-colors hover:border-primary/60",
+                      selectedFileId === file.id &&
+                        "border-primary bg-accent/40 ring-1 ring-primary/30",
+                    )}
                   >
                     <div className="flex min-w-0 items-center gap-2">
-                      <FileText className="h-4 w-4 shrink-0 text-primary" />
+                      <FileText
+                        className={cn(
+                          "h-4 w-4 shrink-0",
+                          file.isGenerated ? "text-success" : "text-primary",
+                        )}
+                      />
                       <div className="min-w-0">
                         <p className="truncate text-xs font-semibold" title={file.fileName}>
                           {file.fileName}
                         </p>
-                        <p className="text-[11px] text-muted-foreground">
-                          {file.pageCount} page{file.pageCount === 1 ? "" : "s"}
-                        </p>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] text-muted-foreground">
+                            {file.pageCount} page{file.pageCount === 1 ? "" : "s"}
+                          </span>
+                          <FileStatusBadge generated={Boolean(file.isGenerated)} />
+                        </div>
                       </div>
                     </div>
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void handleDeleteFile(file)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteFile(file);
+                      }}
                       aria-label={`Delete note ${file.fileName}`}
                       className="shrink-0 rounded-lg p-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
                     >
@@ -557,10 +721,31 @@ function SubjectPage() {
 
           <div className="mt-4 flex flex-1 flex-col justify-between gap-3">
             {textbookFile ? (
-              <div className="rounded-xl border bg-muted/40 p-3.5">
+              <div
+                onClick={() => setActiveFileId(subject.id, textbookFile.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setActiveFileId(subject.id, textbookFile.id);
+                  }
+                }}
+                aria-pressed={selectedFileId === textbookFile.id}
+                className={cn(
+                  "cursor-pointer rounded-xl border bg-muted/40 p-3.5 transition-colors hover:border-primary/60",
+                  selectedFileId === textbookFile.id &&
+                    "border-primary bg-accent/40 ring-1 ring-primary/30",
+                )}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-start gap-2.5">
-                    <FileCheck2 className="mt-0.5 h-5 w-5 shrink-0 text-success" />
+                    <FileCheck2
+                      className={cn(
+                        "mt-0.5 h-5 w-5 shrink-0",
+                        textbookFile.isGenerated ? "text-success" : "text-warning",
+                      )}
+                    />
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold" title={textbookFile.fileName}>
                         {textbookFile.fileName}
@@ -569,12 +754,18 @@ function SubjectPage() {
                         {textbookFile.pageCount} page{textbookFile.pageCount === 1 ? "" : "s"} ·{" "}
                         {textbookFile.charCount.toLocaleString()} chars
                       </p>
+                      <div className="mt-1.5">
+                        <FileStatusBadge generated={Boolean(textbookFile.isGenerated)} />
+                      </div>
                     </div>
                   </div>
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void handleDeleteFile(textbookFile)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleDeleteFile(textbookFile);
+                    }}
                     aria-label={`Delete textbook ${textbookFile.fileName}`}
                     className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
                   >
@@ -642,11 +833,15 @@ function SubjectPage() {
           <div>
             <h2 className="text-lg font-bold">Generate Study Material</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              {canGenerate
-                ? totalUploadedCount === 1
-                  ? "Ready to generate from your 1 uploaded file."
-                  : `Ready to generate from all ${totalUploadedCount} uploaded files together.`
-                : "Upload at least one PDF (Syllabus, Notes, or Textbook) to get started."}
+              {!canGenerate
+                ? "Upload at least one PDF (Syllabus, Notes, or Textbook) to get started."
+                : allAlreadyGenerated
+                  ? "Everything is already generated. Upload a new PDF to generate more study material."
+                  : generatedFiles.length > 0
+                    ? `Ready to generate for ${newFiles.length} new file${newFiles.length === 1 ? "" : "s"} and merge with ${generatedFiles.length} already generated.`
+                    : newFiles.length === 1
+                      ? "Ready to generate study material for 1 new file."
+                      : `Ready to generate study material for ${newFiles.length} new files.`}
             </p>
           </div>
           <Button
@@ -666,8 +861,8 @@ function SubjectPage() {
 
         {generating && totalChars > 12000 ? (
           <p className="mt-3 text-xs text-muted-foreground">
-            Large study material detected — we&apos;re reading every section so nothing important
-            is missed.
+            Large new file detected — we&apos;re reading every section so nothing important is
+            missed. Already-generated files are reused without regenerating.
           </p>
         ) : null}
 
@@ -694,17 +889,256 @@ function SubjectPage() {
           </p>
         ) : null}
 
-        {justGenerated ? (
+        {infoMessage ? (
+          <p
+            role="status"
+            className="mt-4 flex items-center gap-2 rounded-xl bg-accent px-3.5 py-2.5 text-sm font-semibold text-accent-foreground"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0" /> {infoMessage}
+          </p>
+        ) : null}
+
+        {statusMessage ? (
           <p className="mt-4 flex items-center gap-2 rounded-xl bg-success/10 px-3.5 py-2.5 text-sm font-semibold text-success">
-            <CheckCircle2 className="h-4 w-4 shrink-0" /> Study material ready for {subject.name}
+            <CheckCircle2 className="h-4 w-4 shrink-0" /> {statusMessage}
           </p>
         ) : null}
       </Card>
 
+      {/* File / Combined view switcher + saved material viewer */}
+      {(files.length > 0 || hasCombinedMaterial) ? (
+        <section className="mt-6 space-y-4">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Select study material view">
+            <button
+              type="button"
+              onClick={() => setActiveFileId(subject.id, null)}
+              aria-pressed={selectedFile === null}
+              className={cn(
+                "inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+                selectedFile === null
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "bg-card hover:bg-accent",
+              )}
+            >
+              <span>All files (Combined)</span>
+              <span
+                className={cn(
+                  "rounded-full px-1.5 py-0.5 text-[10px]",
+                  selectedFile === null
+                    ? "bg-primary-foreground/20 text-primary-foreground"
+                    : "bg-muted text-muted-foreground",
+                )}
+              >
+                {(subject.topics ?? []).length}
+              </span>
+            </button>
+            {files.map((file) => {
+              const isSelected = selectedFile?.id === file.id;
+              return (
+                <button
+                  key={file.id}
+                  type="button"
+                  onClick={() => setActiveFileId(subject.id, file.id)}
+                  aria-pressed={isSelected}
+                  className={cn(
+                    "inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+                    isSelected
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "bg-card hover:bg-accent",
+                  )}
+                >
+                  <span className="max-w-44 truncate" title={file.fileName}>
+                    {file.fileName}
+                  </span>
+                  <span
+                    className={cn(
+                      "rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+                      file.isGenerated
+                        ? isSelected
+                          ? "bg-primary-foreground/20 text-primary-foreground"
+                          : "bg-success/15 text-success"
+                        : isSelected
+                          ? "bg-primary-foreground/20 text-primary-foreground"
+                          : "bg-warning/15 text-warning",
+                    )}
+                  >
+                    {file.isGenerated ? "Generated" : "New"}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedFile && !selectedFile.isGenerated ? (
+            <Card className="p-6 text-center">
+              <Sparkles className="mx-auto h-7 w-7 text-warning" />
+              <p className="mt-2 font-bold">{selectedFile.fileName} is still New</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Click &ldquo;Generate Study Material&rdquo; above to generate topics, a study guide,
+                expected questions, quiz, and flashcards for this file. Already-generated files will
+                not be regenerated.
+              </p>
+            </Card>
+          ) : activeHasMaterial ? (
+            <Card className="p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-bold">
+                    {selectedFile ? selectedFile.fileName : "Combined View (All Generated Files)"}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {selectedFile
+                      ? "Loaded from saved study material (no new AI call)."
+                      : generatedFiles.length > 0
+                        ? `Merged from ${generatedFiles.length} generated file${generatedFiles.length === 1 ? "" : "s"} without duplicate topics.`
+                        : "Showing your saved study material."}
+                  </p>
+                </div>
+                <FileStatusBadge generated />
+              </div>
+
+              <div className="mt-4 flex flex-wrap gap-1.5 border-b pb-3" role="tablist">
+                {(
+                  [
+                    { key: "topics", label: "Important Topics", count: activeTopics.length },
+                    { key: "guide", label: "Study Guide", count: activeGuide.length },
+                    {
+                      key: "questions",
+                      label: "Expected Questions",
+                      count: activeQuestions.length,
+                    },
+                    { key: "quiz", label: "Quiz", count: activeQuiz.length },
+                    { key: "flashcards", label: "Flashcards", count: activeFlashcards.length },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={materialTab === tab.key}
+                    onClick={() => setMaterialTab(tab.key)}
+                    className={cn(
+                      "rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+                      materialTab === tab.key
+                        ? "bg-accent text-accent-foreground"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    )}
+                  >
+                    {tab.label} ({tab.count})
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-4 max-h-96 space-y-2.5 overflow-y-auto pr-1">
+                {materialTab === "topics" ? (
+                  activeTopics.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No topics saved yet.</p>
+                  ) : (
+                    activeTopics.map((topic) => (
+                      <div key={topic.id} className="rounded-xl border bg-muted/30 p-3.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-sm font-semibold">{topic.title}</p>
+                          <PriorityBadge priority={topic.priority} />
+                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground">{topic.summary}</p>
+                      </div>
+                    ))
+                  )
+                ) : null}
+
+                {materialTab === "guide" ? (
+                  activeGuide.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No study guide items saved yet.</p>
+                  ) : (
+                    activeGuide.map((item, idx) => (
+                      <div key={item.topicId} className="rounded-xl border bg-muted/30 p-3.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-sm font-semibold">
+                            {idx + 1}. {item.title}
+                          </p>
+                          <PriorityBadge priority={item.priority} />
+                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground">{item.summary}</p>
+                      </div>
+                    ))
+                  )
+                ) : null}
+
+                {materialTab === "questions" ? (
+                  activeQuestions.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No expected questions saved yet.
+                    </p>
+                  ) : (
+                    activeQuestions.map((q, idx) => (
+                      <div key={q.id} className="rounded-xl border bg-muted/30 p-3.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-sm font-medium">
+                            {idx + 1}. {q.question}
+                          </p>
+                          <PriorityBadge priority={q.priority} />
+                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {q.topicTitle} · {q.type} · {q.marks} marks
+                        </p>
+                      </div>
+                    ))
+                  )
+                ) : null}
+
+                {materialTab === "quiz" ? (
+                  activeQuiz.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No saved quiz questions yet for this view. Open the Quiz page to generate one.
+                    </p>
+                  ) : (
+                    activeQuiz.map((q, idx) => (
+                      <div key={q.id} className="rounded-xl border bg-muted/30 p-3.5">
+                        <p className="text-sm font-medium">
+                          {idx + 1}. {q.question}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">{q.topicTitle}</p>
+                      </div>
+                    ))
+                  )
+                ) : null}
+
+                {materialTab === "flashcards" ? (
+                  activeFlashcards.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No saved flashcards yet for this view. Open Flashcards to generate some.
+                    </p>
+                  ) : (
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      {activeFlashcards.map((card) => (
+                        <div key={card.id} className="rounded-xl border bg-muted/30 p-3.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-xs font-semibold">{card.front}</p>
+                            <PriorityBadge priority={card.priority} />
+                          </div>
+                          <p className="mt-1.5 text-xs text-muted-foreground">{card.back}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : null}
+              </div>
+            </Card>
+          ) : null}
+        </section>
+      ) : null}
+
       {/* Study pages */}
-      {hasGeneratedMaterial ? (
+      {hasCombinedMaterial || activeHasMaterial ? (
         <section className="mt-8">
-          <h2 className="mb-3 text-lg font-bold">Study Tools</h2>
+          <h2 className="mb-3 text-lg font-bold">
+            Study Tools
+            {selectedFile && selectedFile.isGenerated ? (
+              <span className="ml-2 text-xs font-medium text-muted-foreground">
+                ({selectedFile.fileName})
+              </span>
+            ) : null}
+          </h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {STUDY_TOOLS.map((tool) => (
               <Link

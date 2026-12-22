@@ -75,17 +75,22 @@ Requests from the frontend to `/api/*` are automatically proxied to the Express 
 1. Open the frontend URL in your browser.
 2. Click **Create account** to sign up with your email and a strong password (8+ characters with at least one letter and one number), or **Log in** with an existing account.
 3. Complete **Personal Details** once (name, date of birth, student yes/no, school or college, institution name). Subsequent logins skip straight to the Dashboard.
-4. On **Dashboard**, enter your Subject Name, Course/Degree (or Class/Board), **Days until exam**, upload a **text-based PDF syllabus (max 10 MB)**, and click **Generate Study Material**.
-5. Everything is automatically saved to SQLite per user:
-   - **My Subjects** — click any saved subject to open it right away without re-uploading the PDF, or delete it
-   - **Important Topics** — priority-tagged topics with reasons and key points
-   - **Study Guide** — topics ordered High → Medium → Low with study tips and saved completion checkboxes
+4. On **Dashboard**, add a subject to open its **Subject** page.
+5. On the **Subject** page, upload your **Syllabus** (1 PDF), **Notes** (many PDFs via the `+` button), and/or **Textbook** (1 PDF) — all text-based PDFs, max 10 MB each — and click **Generate Study Material**:
+   - Each uploaded file is clearly tagged **New** or **Generated**.
+   - **Per-file storage & instant reuse:** Important topics, study guide, expected questions, quiz, and flashcards are stored separately for each uploaded file in SQLite. Selecting an already-generated file displays its saved material immediately with no new AI call.
+   - **Incremental generation:** Clicking **Generate Study Material** generates **only** for files still marked **New**, then merges them into the subject's **All files (Combined)** view without duplicate topics. Already-generated files are never regenerated. If nothing is new, the app tells you that everything is already generated.
+   - **Delete sync:** Deleting a file removes its material from the combined view (while keeping material from remaining generated files).
+6. Everything is automatically saved to SQLite per user:
+   - **My Subjects** — click any saved subject to open it right away without re-uploading PDFs, or delete it
+   - **Important Topics** — priority-tagged topics with reasons and key points (viewable per file or combined)
+   - **Study Guide** — topics ordered High → Medium → Low with study tips, **2 short multiple-choice check questions per topic**, and an **automatic Completed status checkbox** (not manually clickable). Old subjects without check questions generate them the first time you open the topic quiz and cache them permanently. Answering at least **1 question correctly** marks the topic Completed automatically, saves it per user, shows **"Topic completed"**, and updates the Study Guide progress bar, Dashboard, and Progress page.
    - **Previous Year Papers** — uploaded past paper PDFs alongside AI-generated expected exam questions
    - **AI Chat** — saved chat history per subject (grounded in your uploaded syllabus, or general academic questions)
    - **Quiz** — saved multiple-choice questions and attempt history with per-topic accuracy tracking
    - **Flashcards** — saved flip cards for quick revision
    - **Progress** — real topics completed, quiz score history, and weak topics (< 70% accuracy)
-6. Use the account menu in the top-right corner to **Edit details** or **Log out**.
+7. Use the account menu in the top-right corner to **Edit details** or **Log out**.
 
 ## Database
 
@@ -94,8 +99,9 @@ SQLite is stored locally at `data/studymate.db` using Node's built-in `node:sqli
 Stored tables (all scoped by `user_id`):
 - `users` — email and bcrypt password hash
 - `profiles` — personal details
-- `subjects` — syllabus text, exam countdown date, generated topics, study guide, expected questions, quiz, and flashcards
-- `completed_topics` — study guide topic completion
+- `subjects` — combined syllabus text, exam countdown date, and merged topics, study guide, expected questions, quiz, and flashcards
+- `subject_files` — uploaded Syllabus, Notes, and Textbook PDFs plus per-file `is_generated` status and separately stored topics, study guide, expected questions, quiz, and flashcards
+- `completed_topics` — per-user study guide topic completions (automatically awarded when answering a topic check question correctly)
 - `quiz_attempts` — quiz scores and per-topic answer breakdown for weak topic tracking
 - `chats` — AI chat conversations per subject
 - `papers` — uploaded previous year question papers
@@ -118,7 +124,13 @@ Stored tables (all scoped by `user_id`):
 | `GET` / `PUT` | `/api/profile` | Read or save profile details |
 | `GET` / `POST` | `/api/subjects` | List or create saved subjects |
 | `GET` / `PATCH` / `DELETE` | `/api/subjects/:id` | Read, update (e.g. quiz/flashcards/exam days), or delete a subject |
-| `PUT` | `/api/subjects/:id/completed` | Toggle or set study guide topic completion |
+| `GET` / `POST` | `/api/subjects/:id/files` | List or upload Syllabus, Notes (multiple), or Textbook PDFs for a subject |
+| `GET` | `/api/subjects/:id/files/:fileId/material` | Load saved study material for a single file (no AI call) |
+| `PATCH` / `DELETE` | `/api/subjects/:id/files/:fileId` | Update a file's saved quiz/flashcards or delete a file (and rebuild combined view) |
+| `POST` | `/api/subjects/:id/generate` | Generate material ONLY for `New` files, store per file, and merge without duplicates (rate-limited) |
+| `POST` | `/api/subjects/:id/topics/:topicId/questions` | Lazily generate and cache 2 short MCQs for an old topic with none (rate-limited) |
+| `POST` | `/api/subjects/:id/topics/:topicId/answer` | Verify a topic check-question answer server-side and auto-complete the topic if correct |
+| `PUT` | `/api/subjects/:id/completed` | Disabled (`403`) — topics are completed automatically via check questions |
 | `POST` | `/api/subjects/:id/quiz-attempts` | Save quiz score and per-topic accuracy |
 | `GET` / `POST` | `/api/chats` | List or create chats (scoped per subject) |
 | `PATCH` / `DELETE` | `/api/chats/:id` | Update or delete a chat |

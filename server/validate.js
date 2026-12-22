@@ -76,12 +76,19 @@ const cleanText = (max) =>
     .transform((v) => v.trim())
     .refine((v) => v.length <= max, `Text must be at most ${max.toLocaleString()} characters.`);
 
-const safeId = z
+export const safeId = z
   .string()
   .trim()
   .min(1, "Invalid ID.")
   .max(120, "ID is too long.")
   .regex(/^[A-Za-z0-9_-]+$/, "Invalid ID format.");
+
+export const safeTopicId = z
+  .string()
+  .trim()
+  .min(1, "Topic ID is required.")
+  .max(120, "Topic ID is too long.")
+  .regex(/^[A-Za-z0-9_.:-]+$/, "Invalid topic ID format.");
 
 const emailField = z
   .string({ error: "Please enter your email address." })
@@ -186,6 +193,14 @@ export const fileCategorySchema = z.enum(FILE_CATEGORIES, {
   error: "File category must be syllabus, notes, or textbook.",
 });
 
+export const topicCheckQuestionSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  question: z.string().trim().min(1).max(1000),
+  options: z.array(z.string().trim().min(1).max(400)).min(2).max(4),
+  answer: z.number().int().min(0).max(3),
+  explanation: z.string().max(1000).optional().default(""),
+});
+
 export const topicInputSchema = z.object({
   id: z.string().max(120).optional(),
   title: z.string().trim().min(1).max(200),
@@ -193,6 +208,9 @@ export const topicInputSchema = z.object({
   reason: z.string().max(600).optional(),
   summary: z.string().max(3000).optional(),
   points: z.array(z.string().max(600)).max(20).optional(),
+  checkQuestions: z.array(topicCheckQuestionSchema).max(4).optional(),
+  sourceFileIds: z.array(z.string().max(120)).max(50).optional(),
+  sourceFileNames: z.array(z.string().max(220)).max(50).optional(),
   mastery: z.number().min(0).max(100).optional(),
 });
 
@@ -204,6 +222,9 @@ export const studyGuideItemSchema = z.object({
   reason: z.string().max(600).optional().default(""),
   summary: z.string().max(3000).optional().default(""),
   points: z.array(z.string().max(600)).max(20).optional().default([]),
+  checkQuestions: z.array(topicCheckQuestionSchema).max(4).optional(),
+  sourceFileIds: z.array(z.string().max(120)).max(50).optional(),
+  sourceFileNames: z.array(z.string().max(220)).max(50).optional(),
   estimatedTime: z.string().max(100).optional().default("45 mins"),
   tips: z.string().max(1000).optional().default(""),
 });
@@ -290,6 +311,33 @@ export const toggleCompletedSchema = z.object({
     .max(120),
   completed: z.boolean().optional(),
 });
+
+export const generateTopicQuestionsSchema = z.object({
+  fileId: safeId.optional(),
+});
+
+export const answerTopicQuestionSchema = z.object({
+  questionId: z
+    .string({ error: "Question ID is required." })
+    .trim()
+    .min(1, "Question ID is required.")
+    .max(120),
+  selectedIndex: z
+    .number({ error: "Please select an answer option." })
+    .int("Selected option must be a whole number.")
+    .min(0, "Selected option is invalid.")
+    .max(3, "Selected option is invalid."),
+  fileId: safeId.optional(),
+});
+
+export const updateSubjectFileMaterialSchema = z
+  .object({
+    quiz: z.array(quizQuestionSchema).max(50).optional(),
+    flashcards: z.array(flashcardSchema).max(60).optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "No fields provided to update.",
+  });
 
 export const quizTopicResultSchema = z.object({
   topicId: z.string().max(120).optional(),

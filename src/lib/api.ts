@@ -11,6 +11,7 @@ import type {
   SubjectFile,
   SubjectFileCategory,
   Topic,
+  TopicCheckQuestion,
   UploadedPaper,
 } from "./study-data";
 
@@ -360,11 +361,97 @@ export function deleteSubjectFileApi(
   );
 }
 
-export function generateSubjectMaterialApi(subjectId: string): Promise<{ subject: Subject }> {
-  return requestJson<{ subject: Subject }>(
+export type GenerateSubjectMaterialResponse = {
+  alreadyGenerated?: boolean;
+  message?: string;
+  generatedCount?: number;
+  generatedFileIds?: string[];
+  subject: Subject;
+};
+
+export type GenerateTopicQuestionsResponse = {
+  topicId: string;
+  checkQuestions: TopicCheckQuestion[];
+  cached: boolean;
+  subject: Subject;
+};
+
+export type AnswerTopicQuestionResponse = {
+  correct: boolean;
+  newlyCompleted: boolean;
+  alreadyCompleted: boolean;
+  correctIndex: number;
+  explanation: string;
+  subjectId: string;
+  topicId: string;
+  completedTopicIds: string[];
+};
+
+export function generateSubjectMaterialApi(
+  subjectId: string,
+): Promise<GenerateSubjectMaterialResponse> {
+  return requestJson<GenerateSubjectMaterialResponse>(
     `/api/subjects/${encodeURIComponent(subjectId)}/generate`,
     {
       method: "POST",
+    },
+  );
+}
+
+export function getSubjectFileMaterialApi(
+  subjectId: string,
+  fileId: string,
+): Promise<{ file: SubjectFile }> {
+  return requestJson<{ file: SubjectFile }>(
+    `/api/subjects/${encodeURIComponent(subjectId)}/files/${encodeURIComponent(fileId)}/material`,
+  );
+}
+
+export function updateSubjectFileMaterialApi(
+  subjectId: string,
+  fileId: string,
+  patch: Partial<Pick<SubjectFile, "quiz" | "flashcards">>,
+): Promise<{ file: SubjectFile; subject: Subject }> {
+  return requestJson<{ file: SubjectFile; subject: Subject }>(
+    `/api/subjects/${encodeURIComponent(subjectId)}/files/${encodeURIComponent(fileId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+}
+
+export function generateTopicQuestionsApi(
+  subjectId: string,
+  topicId: string,
+  fileId?: string | null,
+): Promise<GenerateTopicQuestionsResponse> {
+  return requestJson<GenerateTopicQuestionsResponse>(
+    `/api/subjects/${encodeURIComponent(subjectId)}/topics/${encodeURIComponent(topicId)}/questions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fileId ? { fileId } : {}),
+    },
+  );
+}
+
+export function answerTopicQuestionApi(
+  subjectId: string,
+  topicId: string,
+  payload: { questionId: string; selectedIndex: number; fileId?: string | null },
+): Promise<AnswerTopicQuestionResponse> {
+  return requestJson<AnswerTopicQuestionResponse>(
+    `/api/subjects/${encodeURIComponent(subjectId)}/topics/${encodeURIComponent(topicId)}/answer`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        questionId: payload.questionId,
+        selectedIndex: payload.selectedIndex,
+        ...(payload.fileId ? { fileId: payload.fileId } : {}),
+      }),
     },
   );
 }

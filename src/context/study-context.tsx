@@ -10,6 +10,7 @@ import {
 import { toast } from "sonner";
 
 import {
+  answerTopicQuestionApi,
   appendChatMessageApi,
   createChatApi,
   createPaperApi,
@@ -20,6 +21,7 @@ import {
   deleteSubjectFileApi,
   errorMessage,
   generateSubjectMaterialApi,
+  generateTopicQuestionsApi,
   getBootstrap,
   loginUser,
   logoutUser,
@@ -27,10 +29,13 @@ import {
   saveProfileApi,
   setUnauthorizedHandler,
   signupUser,
-  toggleCompletedApi,
   updateSubjectApi,
+  updateSubjectFileMaterialApi,
   uploadSubjectFileApi,
+  type AnswerTopicQuestionResponse,
   type AuthUser,
+  type GenerateSubjectMaterialResponse,
+  type GenerateTopicQuestionsResponse,
 } from "@/lib/api";
 import type {
   QuizAttempt,
@@ -84,10 +89,26 @@ type StudyState = {
     file: File,
   ) => Promise<{ file: SubjectFile; subject: Subject }>;
   deleteSubjectFile: (subjectId: string, fileId: string) => Promise<Subject>;
-  generateSubjectMaterial: (subjectId: string) => Promise<Subject>;
+  generateSubjectMaterial: (subjectId: string) => Promise<GenerateSubjectMaterialResponse>;
+  activeFileIdBySubject: Record<string, string | null>;
+  setActiveFileId: (subjectId: string, fileId: string | null) => void;
+  updateSubjectFileMaterial: (
+    subjectId: string,
+    fileId: string,
+    patch: Partial<Pick<SubjectFile, "quiz" | "flashcards">>,
+  ) => Promise<Subject>;
+  generateTopicQuestions: (
+    subjectId: string,
+    topicId: string,
+    fileId?: string | null,
+  ) => Promise<GenerateTopicQuestionsResponse>;
+  answerTopicQuestion: (
+    subjectId: string,
+    topicId: string,
+    payload: { questionId: string; selectedIndex: number; fileId?: string | null },
+  ) => Promise<AnswerTopicQuestionResponse>;
 
   completed: Record<string, string[]>;
-  toggleCompleted: (subjectId: string, topicId: string) => Promise<void>;
 
   quizAttempts: Record<string, QuizAttempt[]>;
   quizScores: Record<string, number[]>;
@@ -145,6 +166,9 @@ export function StudyProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile>(DEFAULT_PROFILE);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
+  const [activeFileIdBySubject, setActiveFileIdBySubject] = useState<Record<string, string | null>>(
+    {},
+  );
   const [completed, setCompleted] = useState<Record<string, string[]>>({});
   const [quizAttempts, setQuizAttempts] = useState<Record<string, QuizAttempt[]>>({});
   const [quizScores, setQuizScores] = useState<Record<string, number[]>>({});
@@ -159,6 +183,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
     setProfile(DEFAULT_PROFILE);
     setSubjects([]);
     setCurrentId(null);
+    setActiveFileIdBySubject({});
     setCompleted({});
     setQuizAttempts({});
     setQuizScores({});
@@ -364,8 +389,33 @@ export function StudyProvider({ children }: { children: ReactNode }) {
     setSubjects((prev) =>
       prev.map((subject) => (subject.id === subjectId ? res.subject : subject)),
     );
+    setActiveFileIdBySubject((prev) =>
+      prev[subjectId] === fileId ? { ...prev, [subjectId]: null } : prev,
+    );
     return res.subject;
   }, []);
+
+  const setActiveFileId = useCallback((subjectId: string, fileId: string | null) => {
+    setActiveFileIdBySubject((prev) => ({
+      ...prev,
+      [subjectId]: fileId,
+    }));
+  }, []);
+
+  const updateSubjectFileMaterial = useCallback(
+    async (
+      subjectId: string,
+      fileId: string,
+      patch: Partial<Pick<SubjectFile, "quiz" | "flashcards">>,
+    ) => {
+      const res = await updateSubjectFileMaterialApi(subjectId, fileId, patch);
+      setSubjects((prev) =>
+        prev.map((subject) => (subject.id === subjectId ? res.subject : subject)),
+      );
+      return res.subject;
+    },
+    [],
+  );
 
   const generateSubjectMaterial = useCallback(async (subjectId: string) => {
     const res = await generateSubjectMaterialApi(subjectId);
@@ -373,36 +423,34 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       prev.map((subject) => (subject.id === subjectId ? res.subject : subject)),
     );
     setCurrentId(subjectId);
-    return res.subject;
+    return res;
   }, []);
 
-  const toggleCompleted = useCallback(
-    async (subjectId: string, topicId: string) => {
-      const prevList = completed[subjectId] ?? [];
-      const optimisticNext = prevList.includes(topicId)
-        ? prevList.filter((id) => id !== topicId)
-        : [...prevList, topicId];
+  const generateTopicQuestions = useCallback(
+    async (subjectId: string, topicId: string, fileId?: string | null) => {
+      const res = await generateTopicQuestionsApi(subjectId, topicId, fileId);
+      setSubjects((prev) =>
+        prev.map((subject) => (subject.id === subjectId ? res.subject : subject)),
+      );
+      return res;
+    },
+    [],
+  );
 
+  const answerTopicQuestion = useCallback(
+    async (
+      subjectId: string,
+      topicId: string,
+      payload: { questionId: string; selectedIndex: number; fileId?: string | null },
+    ) => {
+      const res = await answerTopicQuestionApi(subjectId, topicId, payload);
       setCompleted((prev) => ({
         ...prev,
-        [subjectId]: optimisticNext,
+        [subjectId]: res.completedTopicIds,
       }));
-
-      try {
-        const res = await toggleCompletedApi(subjectId, topicId, optimisticNext.includes(topicId));
-        setCompleted((prev) => ({
-          ...prev,
-          [subjectId]: res.completedTopicIds,
-        }));
-      } catch (err) {
-        setCompleted((prev) => ({
-          ...prev,
-          [subjectId]: prevList,
-        }));
-        toast.error(errorMessage(err, "Could not save topic progress. Please try again."));
-      }
+      return res;
     },
-    [completed],
+    [],
   );
 
   const addQuizAttempt = useCallback(
@@ -489,8 +537,12 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       uploadSubjectFile,
       deleteSubjectFile,
       generateSubjectMaterial,
+      activeFileIdBySubject,
+      setActiveFileId,
+      updateSubjectFileMaterial,
+      generateTopicQuestions,
+      answerTopicQuestion,
       completed,
-      toggleCompleted,
       quizAttempts,
       quizScores,
       addQuizAttempt,
@@ -524,8 +576,12 @@ export function StudyProvider({ children }: { children: ReactNode }) {
     uploadSubjectFile,
     deleteSubjectFile,
     generateSubjectMaterial,
+    activeFileIdBySubject,
+    setActiveFileId,
+    updateSubjectFileMaterial,
+    generateTopicQuestions,
+    answerTopicQuestion,
     completed,
-    toggleCompleted,
     quizAttempts,
     quizScores,
     addQuizAttempt,

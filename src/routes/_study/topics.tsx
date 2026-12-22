@@ -21,10 +21,17 @@ export const Route = createFileRoute("/_study/topics")({
 const FILTERS: ("All" | Priority)[] = ["All", "High", "Medium", "Low"];
 
 function TopicsPage() {
-  const { currentSubject } = useStudy();
+  const { currentSubject, activeFileIdBySubject, setActiveFileId } = useStudy();
   const [filter, setFilter] = useState<"All" | Priority>("All");
 
-  if (!currentSubject || !currentSubject.topics || currentSubject.topics.length === 0) {
+  const activeFileId = currentSubject ? (activeFileIdBySubject[currentSubject.id] ?? null) : null;
+  const activeFile =
+    currentSubject && activeFileId
+      ? (currentSubject.files ?? []).find((f) => f.id === activeFileId && f.isGenerated) ?? null
+      : null;
+  const sourceTopics = activeFile ? (activeFile.topics ?? []) : (currentSubject?.topics ?? []);
+
+  if (!currentSubject || sourceTopics.length === 0) {
     return (
       <div>
         <PageHeader
@@ -36,7 +43,7 @@ function TopicsPage() {
     );
   }
 
-  const topics = sortByPriority(currentSubject.topics).filter(
+  const topics = sortByPriority(sourceTopics).filter(
     (topic) => filter === "All" || topic.priority === filter,
   );
 
@@ -44,7 +51,23 @@ function TopicsPage() {
     <div>
       <PageHeader
         title="Important Topics"
-        description={`What to focus on in ${currentSubject.name}, based on your uploaded syllabus.`}
+        description={
+          activeFile
+            ? `${currentSubject.name} · Showing ${activeFile.fileName}`
+            : `What to focus on in ${currentSubject.name}, based on your uploaded syllabus.`
+        }
+        action={
+          activeFile ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setActiveFileId(currentSubject.id, null)}
+            >
+              Show all files
+            </Button>
+          ) : undefined
+        }
       />
       <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label="Filter by priority">
         {FILTERS.map((item) => (

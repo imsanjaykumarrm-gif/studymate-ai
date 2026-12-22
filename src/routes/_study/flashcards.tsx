@@ -63,11 +63,22 @@ function Flashcard({ card }: { card: FlashcardItem }) {
   );
 }
 
-function FlashcardsBoard({ subject }: { subject: Subject }) {
-  const { updateSubject } = useStudy();
+function FlashcardsBoard({
+  subject,
+  activeFileId,
+  fileFlashcards,
+  fileTopics,
+}: {
+  subject: Subject;
+  activeFileId: string | null;
+  fileFlashcards?: Subject["flashcards"];
+  fileTopics?: Subject["topics"];
+}) {
+  const { updateSubject, updateSubjectFileMaterial } = useStudy();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const cards = sortByPriority(subject.flashcards ?? []);
+  const cards = sortByPriority(activeFileId ? (fileFlashcards ?? []) : (subject.flashcards ?? []));
+  const activeTopics = activeFileId ? (fileTopics ?? []) : (subject.topics ?? []);
 
   const handleGenerate = async () => {
     setLoading(true);
@@ -76,7 +87,7 @@ function FlashcardsBoard({ subject }: { subject: Subject }) {
       const result = await generateFlashcards({
         syllabusText: subject.syllabusText ?? "",
         subject: subject.name,
-        topics: (subject.topics ?? []).map((topic) => ({
+        topics: activeTopics.map((topic) => ({
           id: topic.id,
           title: topic.title,
           priority: topic.priority,
@@ -87,7 +98,13 @@ function FlashcardsBoard({ subject }: { subject: Subject }) {
         count: 8,
       });
 
-      await updateSubject(subject.id, { flashcards: result.flashcards });
+      if (activeFileId) {
+        await updateSubjectFileMaterial(subject.id, activeFileId, {
+          flashcards: result.flashcards,
+        });
+      } else {
+        await updateSubject(subject.id, { flashcards: result.flashcards });
+      }
       toast.success(`Generated ${result.flashcards.length} flashcards`);
     } catch (err) {
       const msg = errorMessage(err, "Could not generate flashcards. Please try again.");
@@ -163,7 +180,12 @@ function FlashcardsBoard({ subject }: { subject: Subject }) {
 }
 
 function FlashcardsPage() {
-  const { currentSubject } = useStudy();
+  const { currentSubject, activeFileIdBySubject, setActiveFileId } = useStudy();
+  const activeFileId = currentSubject ? (activeFileIdBySubject[currentSubject.id] ?? null) : null;
+  const activeFile =
+    currentSubject && activeFileId
+      ? (currentSubject.files ?? []).find((f) => f.id === activeFileId && f.isGenerated) ?? null
+      : null;
 
   if (
     !currentSubject ||
@@ -184,9 +206,31 @@ function FlashcardsPage() {
     <div>
       <PageHeader
         title="Flashcards"
-        description={`Revision flashcards for ${currentSubject.name}. Tap a card to flip it.`}
+        description={
+          activeFile
+            ? `${currentSubject.name} · Showing ${activeFile.fileName}`
+            : `Revision flashcards for ${currentSubject.name}. Tap a card to flip it.`
+        }
+        action={
+          activeFile ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setActiveFileId(currentSubject.id, null)}
+            >
+              Show all files
+            </Button>
+          ) : undefined
+        }
       />
-      <FlashcardsBoard key={currentSubject.id} subject={currentSubject} />
+      <FlashcardsBoard
+        key={`${currentSubject.id}:${activeFile?.id ?? "all"}`}
+        subject={currentSubject}
+        activeFileId={activeFile?.id ?? null}
+        fileFlashcards={activeFile?.flashcards}
+        fileTopics={activeFile?.topics}
+      />
     </div>
   );
 }

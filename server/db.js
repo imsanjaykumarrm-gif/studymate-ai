@@ -172,6 +172,13 @@ function initSchema(db) {
       char_count INTEGER NOT NULL DEFAULT 0,
       size INTEGER NOT NULL DEFAULT 0,
       is_legacy INTEGER NOT NULL DEFAULT 0,
+      is_generated INTEGER NOT NULL DEFAULT 0,
+      topics_json TEXT NOT NULL DEFAULT '[]',
+      study_guide_json TEXT NOT NULL DEFAULT '[]',
+      expected_questions_json TEXT NOT NULL DEFAULT '[]',
+      quiz_json TEXT NOT NULL DEFAULT '[]',
+      flashcards_json TEXT NOT NULL DEFAULT '[]',
+      generated_at TEXT,
       created_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
@@ -186,6 +193,14 @@ function initSchema(db) {
   ensureColumn(db, "profiles", "course", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "profiles", "klass", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "profiles", "board", "TEXT NOT NULL DEFAULT ''");
+
+  ensureColumn(db, "subject_files", "is_generated", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "subject_files", "topics_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "subject_files", "study_guide_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "subject_files", "expected_questions_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "subject_files", "quiz_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "subject_files", "flashcards_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "subject_files", "generated_at", "TEXT");
 }
 
 const ALLOWED_MIGRATION_TABLES = new Set(["profiles", "subjects", "subject_files"]);

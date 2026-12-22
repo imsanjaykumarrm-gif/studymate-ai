@@ -20,7 +20,13 @@ export const Route = createFileRoute("/_study/quiz")({
 });
 
 function QuizPage() {
-  const { currentSubject } = useStudy();
+  const { currentSubject, activeFileIdBySubject, setActiveFileId } = useStudy();
+
+  const activeFileId = currentSubject ? (activeFileIdBySubject[currentSubject.id] ?? null) : null;
+  const activeFile =
+    currentSubject && activeFileId
+      ? (currentSubject.files ?? []).find((f) => f.id === activeFileId && f.isGenerated) ?? null
+      : null;
 
   if (
     !currentSubject ||
@@ -41,16 +47,49 @@ function QuizPage() {
     <div>
       <PageHeader
         title="Quiz"
-        description={`Multiple-choice questions generated from ${currentSubject.name}.`}
+        description={
+          activeFile
+            ? `${currentSubject.name} · Showing ${activeFile.fileName}`
+            : `Multiple-choice questions generated from ${currentSubject.name}.`
+        }
+        action={
+          activeFile ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setActiveFileId(currentSubject.id, null)}
+            >
+              Show all files
+            </Button>
+          ) : undefined
+        }
       />
-      <QuizRunner key={currentSubject.id} subject={currentSubject} />
+      <QuizRunner
+        key={`${currentSubject.id}:${activeFile?.id ?? "all"}`}
+        subject={currentSubject}
+        activeFileId={activeFile?.id ?? null}
+        fileQuiz={activeFile?.quiz}
+        fileTopics={activeFile?.topics}
+      />
     </div>
   );
 }
 
-function QuizRunner({ subject }: { subject: Subject }) {
-  const { updateSubject, addQuizAttempt } = useStudy();
-  const questions = subject.quiz ?? [];
+function QuizRunner({
+  subject,
+  activeFileId,
+  fileQuiz,
+  fileTopics,
+}: {
+  subject: Subject;
+  activeFileId: string | null;
+  fileQuiz?: Subject["quiz"];
+  fileTopics?: Subject["topics"];
+}) {
+  const { updateSubject, updateSubjectFileMaterial, addQuizAttempt } = useStudy();
+  const questions = activeFileId ? (fileQuiz ?? []) : (subject.quiz ?? []);
+  const activeTopics = activeFileId ? (fileTopics ?? []) : (subject.topics ?? []);
 
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<(number | null)[]>(() => questions.map(() => null));
@@ -65,7 +104,7 @@ function QuizRunner({ subject }: { subject: Subject }) {
       const result = await generateQuiz({
         syllabusText: subject.syllabusText ?? "",
         subject: subject.name,
-        topics: (subject.topics ?? []).map((topic) => ({
+        topics: activeTopics.map((topic) => ({
           id: topic.id,
           title: topic.title,
           priority: topic.priority,
@@ -76,7 +115,11 @@ function QuizRunner({ subject }: { subject: Subject }) {
         count: 6,
       });
 
-      await updateSubject(subject.id, { quiz: result.questions });
+      if (activeFileId) {
+        await updateSubjectFileMaterial(subject.id, activeFileId, { quiz: result.questions });
+      } else {
+        await updateSubject(subject.id, { quiz: result.questions });
+      }
       setAnswers(result.questions.map(() => null));
       setIndex(0);
       setFinished(false);

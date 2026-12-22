@@ -20,18 +20,23 @@ import {
 } from "./auth.js";
 import {
   DEFAULT_CHUNK_SIZE,
+  makeStableTopicId,
   mergeAnalysisResults,
   mergeFlashcardResults,
   mergeQuizResults,
+  normalizeKey,
+  sanitizeCheckQuestions,
   splitTextIntoChunks,
 } from "./chunking.js";
 import {
+  SUBJECT_FILE_SELECT_COLS,
   createDataRouter,
   getSubjectWithFiles,
   isProfileComplete,
   mapSubjectFileRow,
+  rebuildSubjectCombinedMaterial,
 } from "./data-routes.js";
-import { getDb, getDbPath } from "./db.js";
+import { getDb, getDbPath, safeJsonParse } from "./db.js";
 import {
   AiServiceError,
   BUSY_ERROR_MESSAGE,
@@ -50,6 +55,7 @@ import {
   sanitizeFileName,
 } from "./pdf.js";
 import {
+  ALREADY_GENERATED_MESSAGE,
   MAX_NOTES_PER_SUBJECT,
   NO_FILES_MESSAGE,
   SHORT_CONTENT_MESSAGE,
@@ -62,8 +68,11 @@ import {
   fileCategorySchema,
   flashcardsSchema,
   formatZodError,
+  generateTopicQuestionsSchema,
   loginSchema,
   quizSchema,
+  safeId,
+  safeTopicId,
   signupSchema,
 } from "./validate.js";
 
@@ -378,6 +387,7 @@ export function createApp() {
     const extracted = await extractPdfText(req.file.buffer);
     const now = new Date().toISOString();
     const fileId = `file-${crypto.randomUUID()}`;
+    let replacedGeneratedFile = false;
 
     db.exec("BEGIN");
     try {
@@ -395,8 +405,8 @@ export function createApp() {
           db.prepare(
             `INSERT INTO subject_files (
               id, user_id, subject_id, category, file_name, extracted_text,
-              page_count, char_count, size, is_legacy, created_at
-            ) VALUES (?, ?, ?, 'syllabus', ?, ?, 1, ?, 0, 1, ?)`,
+              page_count, char_count, size, is_legacy, is_generated, created_at
+            ) VALUES (?, ?, ?, 'syllabus', ?, ?, 1, ?, 0, 1, 0, ?)`,
           ).run(
             `file-${crypto.randomUUID()}`,
             req.user.id,
@@ -410,6 +420,14 @@ export function createApp() {
       }
 
       if (category === "syllabus" || category === "textbook") {
+        const prevSlot = db
+          .prepare(
+            "SELECT id, is_generated FROM subject_files WHERE user_id = ? AND subject_id = ? AND category = ?",
+          )
+          .get(req.user.id, req.params.id, category);
+        if (prevSlot?.is_generated) {
+          replacedGeneratedFile = true;
+        }
         db.prepare(
           "DELETE FROM subject_files WHERE user_id = ? AND subject_id = ? AND category = ?",
         ).run(req.user.id, req.params.id, category);
@@ -418,8 +436,8 @@ export function createApp() {
       db.prepare(
         `INSERT INTO subject_files (
           id, user_id, subject_id, category, file_name, extracted_text,
-          page_count, char_count, size, is_legacy, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+          page_count, char_count, size, is_legacy, is_generated, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`,
       ).run(
         fileId,
         req.user.id,
@@ -454,9 +472,15 @@ export function createApp() {
       throw error;
     }
 
+    if (replacedGeneratedFile) {
+      rebuildSubjectCombinedMaterial(db, req.user.id, req.params.id, {
+        preserveLegacyIfEmpty: false,
+      });
+    }
+
     const insertedRow = db
       .prepare(
-        `SELECT id, subject_id, category, file_name, page_count, char_count, size, is_legacy, created_at
+        `SELECT ${SUBJECT_FILE_SELECT_COLS}
          FROM subject_files
          WHERE id = ? AND user_id = ?`,
       )
@@ -512,6 +536,12 @@ Return a JSON object with exactly these three keys:
    - "reason": 1 concise sentence explaining why it has that priority for exams
    - "summary": 2 to 3 clear, student-friendly sentences explaining the topic
    - "points": array of 3 to 5 concise key revision bullets
+   - "checkQuestions": array of exactly 2 short multiple-choice questions to check understanding of this topic, each with:
+     - "id": short string (e.g. "chk-1")
+     - "question": short clear question
+     - "options": array of exactly 4 short distinct options
+     - "answer": integer 0, 1, 2, or 3 matching the correct option index
+     - "explanation": 1 concise sentence explaining why that answer is right
 2. "studyGuide": an array covering the same topics ordered strictly from High priority, then Medium, then Low. Each item must have:
    - "topicId": matching topic id
    - "order": 1-based integer
@@ -573,62 +603,286 @@ Return a JSON object with exactly these three keys:
     return { topics, studyGuide, expectedQuestions };
   }
 
-  // Generate study material from all files uploaded to a subject (syllabus, notes, textbook)
+  async function runQuizAndFlashcardsForFile({
+    fileText,
+    subject,
+    topics,
+    quizCount = 6,
+    flashcardCount = 8,
+  }) {
+    const topicList = topics
+      .map(
+        (t, i) =>
+          `${i + 1}. [${t.id ?? `topic-${i + 1}`}] ${t.title} (${t.priority ?? "Medium"} priority)${t.summary ? `: ${t.summary}` : ""}`,
+      )
+      .join("\n");
+
+    const chunks = fileText ? splitTextIntoChunks(fileText, DEFAULT_CHUNK_SIZE) : [""];
+    const isMultiChunk = chunks.length > 1;
+    const perChunkQuiz = isMultiChunk
+      ? Math.max(2, Math.ceil(quizCount / chunks.length))
+      : quizCount;
+    const perChunkCards = isMultiChunk
+      ? Math.max(2, Math.ceil(flashcardCount / chunks.length))
+      : flashcardCount;
+
+    const systemInstruction = `You are an expert exam preparation tutor. Return ONLY valid JSON with no markdown fences or extra text.
+Base every quiz question and flashcard strictly on the provided study material and topics.`;
+
+    const quizChunks = [];
+    const flashcardChunks = [];
+    let lastError = null;
+
+    for (let i = 0; i < chunks.length; i += 1) {
+      const chunkText = chunks[i];
+      const prompt = `Generate practice quiz questions and study flashcards for this file.
+
+Subject: ${subject}${isMultiChunk ? `\nMaterial section: Part ${i + 1} of ${chunks.length}` : ""}
+${topicList ? `\nTopics:\n${topicList}` : ""}
+${chunkText ? `\nSTUDY MATERIAL ${isMultiChunk ? "SECTION" : "TEXT"}:\n"""\n${chunkText}\n"""` : ""}
+
+Return a JSON object with exactly these two keys:
+{
+  "questions": [
+    {
+      "id": "q-1",
+      "topicId": "matching-topic-id",
+      "topicTitle": "Topic name",
+      "question": "Clear exam-style MCQ?",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "answer": 0,
+      "explanation": "1 concise sentence explaining why this answer is correct."
+    }
+  ],
+  "flashcards": [
+    {
+      "id": "fc-1",
+      "topicTitle": "Topic name",
+      "priority": "High",
+      "front": "Clear question or key term prompt",
+      "back": "Concise accurate answer (2-3 sentences)",
+      "hint": "Optional short cue (under 12 words)"
+    }
+  ]
+}
+
+Rules:
+- Generate ${perChunkQuiz} quiz questions (each with exactly 4 distinct options and integer "answer" 0-3).
+- Generate ${perChunkCards} flashcards prioritizing High priority topics.`;
+
+      try {
+        const raw = await generateJson({
+          systemInstruction,
+          prompt,
+          temperature: 0.35,
+          maxOutputTokens: 6144,
+          validate: (data) => {
+            const hasQuestions =
+              Array.isArray(data?.questions) &&
+              data.questions.some(
+                (q) =>
+                  q &&
+                  typeof q.question === "string" &&
+                  q.question.trim() &&
+                  Array.isArray(q.options) &&
+                  q.options.length >= 4,
+              );
+            const hasCards =
+              Array.isArray(data?.flashcards) &&
+              data.flashcards.some(
+                (c) =>
+                  c &&
+                  typeof c.front === "string" &&
+                  c.front.trim() &&
+                  typeof c.back === "string" &&
+                  c.back.trim(),
+              );
+            return hasQuestions || hasCards;
+          },
+        });
+        if (Array.isArray(raw?.questions)) quizChunks.push(raw.questions);
+        if (Array.isArray(raw?.flashcards)) flashcardChunks.push(raw.flashcards);
+      } catch (error) {
+        if (isAuthOrConfigError(error) || isSafetyError(error) || !isGeminiConfigured()) {
+          throw error;
+        }
+        lastError = error;
+        console.warn(`[file-material] quiz/flashcards chunk ${i + 1}/${chunks.length} failed`);
+      }
+    }
+
+    if (quizChunks.length === 0 && flashcardChunks.length === 0 && lastError) {
+      throw lastError;
+    }
+
+    return {
+      quiz: mergeQuizResults(quizChunks, { count: quizCount, topics, subject }),
+      flashcards: mergeFlashcardResults(flashcardChunks, {
+        count: flashcardCount,
+        topics,
+        subject,
+      }),
+    };
+  }
+
+  async function runTopicCheckQuestionsGeneration({ subject, topic, syllabusContext = "" }) {
+    const systemInstruction = `You are an expert academic tutor creating quick self-check questions.
+Return ONLY valid JSON with no markdown fences or extra text.
+Every question must be short, clear, and strictly about the given topic.`;
+
+    const pointsText = Array.isArray(topic.points) && topic.points.length > 0
+      ? topic.points.map((p) => `- ${p}`).join("\n")
+      : "";
+
+    const prompt = `Generate exactly 2 short multiple-choice questions to check a student's understanding of this topic.
+
+Subject: ${subject}
+Topic: ${topic.title}
+Summary: ${topic.summary || ""}
+${pointsText ? `Key points:\n${pointsText}` : ""}
+${syllabusContext ? `\nRelevant excerpt:\n"""\n${syllabusContext.slice(0, 6000)}\n"""` : ""}
+
+Return a JSON object with this exact shape:
+{
+  "checkQuestions": [
+    {
+      "id": "chk-1",
+      "question": "Short clear question about the topic?",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "answer": 0,
+      "explanation": "1 concise sentence explaining why this answer is correct."
+    }
+  ]
+}
+
+Rules:
+- Exactly 2 distinct questions.
+- Exactly 4 short distinct options per question.
+- "answer" must be an integer 0, 1, 2, or 3 matching the index of the correct option.
+- Vary the correct answer index between the 2 questions.`;
+
+    const raw = await generateJson({
+      systemInstruction,
+      prompt,
+      temperature: 0.35,
+      maxOutputTokens: 2048,
+      validate: (data) => {
+        const list = Array.isArray(data?.checkQuestions)
+          ? data.checkQuestions
+          : Array.isArray(data?.questions)
+            ? data.questions
+            : [];
+        return list.some(
+          (q) =>
+            q &&
+            typeof q.question === "string" &&
+            q.question.trim() &&
+            Array.isArray(q.options) &&
+            q.options.length >= 2,
+        );
+      },
+    });
+
+    const rawList = Array.isArray(raw?.checkQuestions)
+      ? raw.checkQuestions
+      : Array.isArray(raw?.questions)
+        ? raw.questions
+        : [];
+    const topicId = topic.topicId || topic.id || makeStableTopicId(topic.title);
+    const cleaned = sanitizeCheckQuestions(rawList, topicId, 2);
+    if (cleaned.length === 0) {
+      throw new AiServiceError(BUSY_ERROR_MESSAGE, 503);
+    }
+    return cleaned;
+  }
+
+  function assignStableIdsToFileMaterial({ topics, studyGuide, quiz }, existingTopics = []) {
+    const existingIdByKey = new Map();
+    for (const t of Array.isArray(existingTopics) ? existingTopics : []) {
+      if (t && typeof t.title === "string" && typeof t.id === "string" && t.id.trim()) {
+        existingIdByKey.set(normalizeKey(t.title), t.id.trim());
+      }
+    }
+
+    const oldToNewId = new Map();
+    const idByTitleKey = new Map();
+    const usedIds = new Set();
+
+    const nextTopics = topics.map((t) => {
+      const key = normalizeKey(t.title);
+      let newId = existingIdByKey.get(key) || makeStableTopicId(t.title);
+      if (usedIds.has(newId)) {
+        let n = 2;
+        while (usedIds.has(`${newId}-${n}`)) n += 1;
+        newId = `${newId}-${n}`.slice(0, 120);
+      }
+      usedIds.add(newId);
+      oldToNewId.set(t.id, newId);
+      idByTitleKey.set(key, newId);
+
+      const checkQuestions = sanitizeCheckQuestions(t.checkQuestions, newId, 2);
+      return {
+        ...t,
+        id: newId,
+        ...(checkQuestions.length > 0 ? { checkQuestions } : {}),
+      };
+    });
+
+    const nextGuide = studyGuide.map((g, idx) => {
+      const mappedId =
+        oldToNewId.get(g.topicId) ??
+        idByTitleKey.get(normalizeKey(g.title)) ??
+        nextTopics[idx]?.id ??
+        g.topicId;
+      const matchingTopic = nextTopics.find((t) => t.id === mappedId);
+      const checkQuestions = sanitizeCheckQuestions(
+        matchingTopic?.checkQuestions ?? g.checkQuestions ?? [],
+        mappedId,
+        2,
+      );
+      return {
+        ...g,
+        topicId: mappedId,
+        ...(checkQuestions.length > 0 ? { checkQuestions } : {}),
+      };
+    });
+
+    const nextQuiz = (Array.isArray(quiz) ? quiz : []).map((q) => {
+      const mappedId =
+        (q.topicId && oldToNewId.get(q.topicId)) ||
+        idByTitleKey.get(normalizeKey(q.topicTitle)) ||
+        q.topicId;
+      return mappedId ? { ...q, topicId: mappedId } : q;
+    });
+
+    return { topics: nextTopics, studyGuide: nextGuide, quiz: nextQuiz };
+  }
+
+  // Generate study material ONLY for "New" (not-yet-generated) files in a subject,
+  // store each file's material separately, and merge into the subject's combined view.
   app.post("/api/subjects/:id/generate", aiLimiter, async (req, res) => {
+    const subjectIdParsed = safeId.safeParse(req.params.id);
+    if (!subjectIdParsed.success) {
+      return res.status(400).json({ error: "Invalid subject ID." });
+    }
+    const subjectId = subjectIdParsed.data;
+
     const db = getDb();
     const subjectRow = db
       .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
-      .get(req.params.id, req.user.id);
+      .get(subjectId, req.user.id);
     if (!subjectRow) {
       return res.status(404).json({ error: "Subject not found." });
     }
 
     const fileRows = db
       .prepare(
-        `SELECT category, file_name, extracted_text
+        `SELECT id, category, file_name, extracted_text, is_legacy, is_generated, created_at
          FROM subject_files
          WHERE user_id = ? AND subject_id = ?
          ORDER BY created_at ASC`,
       )
-      .all(req.user.id, req.params.id);
-
-    let sources = fileRows
-      .map((row) => ({
-        category: row.category,
-        fileName: row.file_name,
-        text: String(row.extracted_text ?? "").trim(),
-      }))
-      .filter((s) => s.text.length > 0);
-
-    // Backward compatibility: existing subjects with legacy syllabus_text and no subject_files rows
-    if (sources.length === 0 && String(subjectRow.syllabus_text ?? "").trim().length > 0) {
-      sources = [
-        {
-          category: "syllabus",
-          fileName: subjectRow.file_name || "Previously uploaded syllabus",
-          text: String(subjectRow.syllabus_text).trim(),
-        },
-      ];
-    }
-
-    if (sources.length === 0) {
-      return res.status(400).json({ error: NO_FILES_MESSAGE });
-    }
-
-    if (sources.length === 1 && isSingleFileTooShort(sources[0].text)) {
-      return res.status(422).json({
-        error: SHORT_CONTENT_MESSAGE,
-        code: "CONTENT_TOO_SHORT",
-      });
-    }
-
-    const { combinedText } = combineSubjectSources(sources);
-    if (combinedText.trim().length < 20) {
-      return res.status(422).json({
-        error: SHORT_CONTENT_MESSAGE,
-        code: "CONTENT_TOO_SHORT",
-      });
-    }
+      .all(req.user.id, subjectId);
 
     const profileRow = db
       .prepare("SELECT kind, degree, course, klass, board FROM profiles WHERE user_id = ?")
@@ -640,45 +894,383 @@ Return a JSON object with exactly these three keys:
     const klass = subjectRow.klass || profileRow?.klass || "";
     const board = subjectRow.board || profileRow?.board || "";
 
-    const { topics, studyGuide, expectedQuestions } = await runSyllabusAnalysis({
-      syllabusText: combinedText,
-      subject: subjectRow.name,
-      kind,
-      course,
-      degree,
-      klass,
-      board,
-    });
+    // Backward compatibility: legacy subjects with syllabus_text and zero subject_files rows
+    if (fileRows.length === 0) {
+      const legacyText = String(subjectRow.syllabus_text ?? "").trim();
+      if (!legacyText) {
+        return res.status(400).json({ error: NO_FILES_MESSAGE });
+      }
+      if (Boolean(subjectRow.is_generated)) {
+        const currentSubject = getSubjectWithFiles(db, req.user.id, subjectId);
+        return res.json({
+          alreadyGenerated: true,
+          message: ALREADY_GENERATED_MESSAGE,
+          generatedCount: 0,
+          generatedFileIds: [],
+          subject: currentSubject,
+        });
+      }
+      if (isSingleFileTooShort(legacyText)) {
+        return res.status(422).json({
+          error: SHORT_CONTENT_MESSAGE,
+          code: "CONTENT_TOO_SHORT",
+        });
+      }
 
-    const syllabusSource = sources.find((s) => s.category === "syllabus");
-    const nextFileName = syllabusSource?.fileName ?? subjectRow.file_name ?? null;
-    const now = new Date().toISOString();
+      const analysis = await runSyllabusAnalysis({
+        syllabusText: legacyText,
+        subject: subjectRow.name,
+        kind,
+        course,
+        degree,
+        klass,
+        board,
+      });
+      const extras = await runQuizAndFlashcardsForFile({
+        fileText: legacyText,
+        subject: subjectRow.name,
+        topics: analysis.topics,
+      });
+      const stabilized = assignStableIdsToFileMaterial({
+        topics: analysis.topics,
+        studyGuide: analysis.studyGuide,
+        quiz: extras.quiz,
+      });
+      const now = new Date().toISOString();
+
+      db.prepare(
+        `UPDATE subjects
+         SET kind = ?, degree = ?, course = ?, klass = ?, board = ?,
+             topics_json = ?, study_guide_json = ?, expected_questions_json = ?,
+             quiz_json = ?, flashcards_json = ?, is_generated = 1, updated_at = ?
+         WHERE id = ? AND user_id = ?`,
+      ).run(
+        kind,
+        degree,
+        course,
+        klass,
+        board,
+        JSON.stringify(stabilized.topics),
+        JSON.stringify(stabilized.studyGuide),
+        JSON.stringify(analysis.expectedQuestions),
+        JSON.stringify(stabilized.quiz),
+        JSON.stringify(extras.flashcards),
+        now,
+        subjectId,
+        req.user.id,
+      );
+
+      const updatedSubject = getSubjectWithFiles(db, req.user.id, subjectId);
+      return res.json({
+        alreadyGenerated: false,
+        generatedCount: 1,
+        generatedFileIds: [],
+        subject: updatedSubject,
+      });
+    }
+
+    const newFiles = fileRows.filter((row) => !Boolean(row.is_generated));
+
+    // Never regenerate files that are already generated
+    if (newFiles.length === 0) {
+      const currentSubject = getSubjectWithFiles(db, req.user.id, subjectId);
+      return res.json({
+        alreadyGenerated: true,
+        message: ALREADY_GENERATED_MESSAGE,
+        generatedCount: 0,
+        generatedFileIds: [],
+        subject: currentSubject,
+      });
+    }
+
+    if (fileRows.length === 1 && isSingleFileTooShort(String(newFiles[0].extracted_text ?? ""))) {
+      return res.status(422).json({
+        error: SHORT_CONTENT_MESSAGE,
+        code: "CONTENT_TOO_SHORT",
+      });
+    }
+
+    const existingTopics = safeJsonParse(subjectRow.topics_json, []);
+    const generatedFileIds = [];
+    let lastError = null;
+
+    for (const fileRow of newFiles) {
+      const rawText = String(fileRow.extracted_text ?? "").trim();
+      if (rawText.length < 20) {
+        if (newFiles.length === 1 && fileRows.length === 1) {
+          return res.status(422).json({
+            error: SHORT_CONTENT_MESSAGE,
+            code: "CONTENT_TOO_SHORT",
+          });
+        }
+        continue;
+      }
+
+      const categoryLabel = String(fileRow.category || "material").toUpperCase();
+      const labeledText = `=== ${categoryLabel}: ${fileRow.file_name} ===\n${rawText}`.slice(
+        0,
+        80000,
+      );
+
+      try {
+        const analysis = await runSyllabusAnalysis({
+          syllabusText: labeledText,
+          subject: subjectRow.name,
+          kind,
+          course,
+          degree,
+          klass,
+          board,
+        });
+
+        const extras = await runQuizAndFlashcardsForFile({
+          fileText: labeledText,
+          subject: subjectRow.name,
+          topics: analysis.topics,
+        });
+
+        const stabilized = assignStableIdsToFileMaterial(
+          {
+            topics: analysis.topics,
+            studyGuide: analysis.studyGuide,
+            quiz: extras.quiz,
+          },
+          existingTopics,
+        );
+
+        const now = new Date().toISOString();
+        db.prepare(
+          `UPDATE subject_files
+           SET is_generated = 1,
+               topics_json = ?,
+               study_guide_json = ?,
+               expected_questions_json = ?,
+               quiz_json = ?,
+               flashcards_json = ?,
+               generated_at = ?
+           WHERE id = ? AND subject_id = ? AND user_id = ?`,
+        ).run(
+          JSON.stringify(stabilized.topics),
+          JSON.stringify(stabilized.studyGuide),
+          JSON.stringify(analysis.expectedQuestions),
+          JSON.stringify(stabilized.quiz),
+          JSON.stringify(extras.flashcards),
+          now,
+          fileRow.id,
+          subjectId,
+          req.user.id,
+        );
+
+        generatedFileIds.push(fileRow.id);
+      } catch (error) {
+        if (isAuthOrConfigError(error) || isSafetyError(error) || !isGeminiConfigured()) {
+          if (generatedFileIds.length > 0) {
+            rebuildSubjectCombinedMaterial(db, req.user.id, subjectId, {
+              preserveLegacyIfEmpty: false,
+            });
+          }
+          throw error;
+        }
+        lastError = error;
+        console.warn(`[generate] file generation failed after retries for ${fileRow.id}`);
+      }
+    }
+
+    if (generatedFileIds.length === 0) {
+      throw (
+        lastError ??
+        new AiServiceError(
+          SHORT_CONTENT_MESSAGE,
+          422,
+        )
+      );
+    }
 
     db.prepare(
       `UPDATE subjects
-       SET kind = ?, degree = ?, course = ?, klass = ?, board = ?,
-           file_name = ?, syllabus_text = ?,
-           topics_json = ?, study_guide_json = ?, expected_questions_json = ?,
-           is_generated = 1, updated_at = ?
+       SET kind = ?, degree = ?, course = ?, klass = ?, board = ?, updated_at = ?
+       WHERE id = ? AND user_id = ?`,
+    ).run(kind, degree, course, klass, board, new Date().toISOString(), subjectId, req.user.id);
+
+    const updatedSubject = rebuildSubjectCombinedMaterial(db, req.user.id, subjectId, {
+      preserveLegacyIfEmpty: false,
+    });
+
+    return res.json({
+      alreadyGenerated: false,
+      generatedCount: generatedFileIds.length,
+      generatedFileIds,
+      subject: updatedSubject,
+    });
+  });
+
+  // Lazily generate (and cache permanently) 2 short MCQs for a topic (used for old subjects)
+  app.post("/api/subjects/:id/topics/:topicId/questions", aiLimiter, async (req, res) => {
+    const subjectIdParsed = safeId.safeParse(req.params.id);
+    const topicIdParsed = safeTopicId.safeParse(req.params.topicId);
+    if (!subjectIdParsed.success || !topicIdParsed.success) {
+      return res.status(400).json({ error: "Invalid subject or topic ID." });
+    }
+
+    const bodyParsed = generateTopicQuestionsSchema.safeParse(req.body ?? {});
+    if (!bodyParsed.success) {
+      return res.status(400).json({ error: formatZodError(bodyParsed.error) });
+    }
+
+    const subjectId = subjectIdParsed.data;
+    const topicId = topicIdParsed.data;
+    const { fileId } = bodyParsed.data;
+
+    const db = getDb();
+    const subjectRow = db
+      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
+      .get(subjectId, req.user.id);
+    if (!subjectRow) {
+      return res.status(404).json({ error: "Subject not found." });
+    }
+
+    const subjectTopics = safeJsonParse(subjectRow.topics_json, []);
+    const subjectGuide = safeJsonParse(subjectRow.study_guide_json, []);
+
+    let fileRow = null;
+    if (fileId) {
+      fileRow = db
+        .prepare(
+          `SELECT id, extracted_text, topics_json, study_guide_json
+           FROM subject_files
+           WHERE id = ? AND subject_id = ? AND user_id = ?`,
+        )
+        .get(fileId, subjectId, req.user.id);
+      if (!fileRow) {
+        return res.status(404).json({ error: "File not found." });
+      }
+    }
+
+    const fileTopics = fileRow ? safeJsonParse(fileRow.topics_json, []) : [];
+    const fileGuide = fileRow ? safeJsonParse(fileRow.study_guide_json, []) : [];
+
+    const findEntry = (guideList, topicList) => ({
+      g: guideList.find((item) => item && item.topicId === topicId),
+      t: topicList.find((item) => item && item.id === topicId),
+    });
+
+    let found = fileRow ? findEntry(fileGuide, fileTopics) : findEntry(subjectGuide, subjectTopics);
+    if (!found.g && !found.t) {
+      found = findEntry(subjectGuide, subjectTopics);
+    }
+
+    const topicEntry = found.g || found.t;
+    if (!topicEntry) {
+      return res.status(404).json({ error: "Topic not found." });
+    }
+
+    const existingQuestions =
+      Array.isArray(found.g?.checkQuestions) && found.g.checkQuestions.length > 0
+        ? found.g.checkQuestions
+        : Array.isArray(found.t?.checkQuestions)
+          ? found.t.checkQuestions
+          : [];
+
+    // Reuse cached questions immediately without calling Gemini
+    if (existingQuestions.length > 0) {
+      const subject = getSubjectWithFiles(db, req.user.id, subjectId);
+      return res.json({
+        topicId,
+        checkQuestions: existingQuestions,
+        cached: true,
+        subject,
+      });
+    }
+
+    const syllabusContext = fileRow
+      ? String(fileRow.extracted_text ?? "")
+      : String(subjectRow.syllabus_text ?? "");
+
+    const checkQuestions = await runTopicCheckQuestionsGeneration({
+      subject: subjectRow.name,
+      topic: topicEntry,
+      syllabusContext,
+    });
+
+    const targetTitleKey = normalizeKey(topicEntry.title);
+    const now = new Date().toISOString();
+
+    const patchList = (list, isGuide) =>
+      list.map((item) => {
+        if (!item) return item;
+        const idMatches = isGuide ? item.topicId === topicId : item.id === topicId;
+        const titleMatches = targetTitleKey && normalizeKey(item.title) === targetTitleKey;
+        if (!idMatches && !titleMatches) return item;
+        const resolvedId = isGuide ? item.topicId : item.id;
+        return {
+          ...item,
+          checkQuestions: sanitizeCheckQuestions(checkQuestions, resolvedId || topicId, 2),
+        };
+      });
+
+    // Update subject combined JSON
+    const updatedSubjectTopics = patchList(subjectTopics, false);
+    const updatedSubjectGuide = patchList(subjectGuide, true);
+    db.prepare(
+      `UPDATE subjects
+       SET topics_json = ?, study_guide_json = ?, updated_at = ?
        WHERE id = ? AND user_id = ?`,
     ).run(
-      kind,
-      degree,
-      course,
-      klass,
-      board,
-      nextFileName,
-      combinedText,
-      JSON.stringify(topics),
-      JSON.stringify(studyGuide),
-      JSON.stringify(expectedQuestions),
+      JSON.stringify(updatedSubjectTopics),
+      JSON.stringify(updatedSubjectGuide),
       now,
-      req.params.id,
+      subjectId,
       req.user.id,
     );
 
-    const updatedSubject = getSubjectWithFiles(db, req.user.id, req.params.id);
-    return res.json({ subject: updatedSubject });
+    // Also update any generated subject_files rows containing this topic so single-file view stays in sync
+    const allGeneratedFiles = db
+      .prepare(
+        `SELECT id, topics_json, study_guide_json
+         FROM subject_files
+         WHERE user_id = ? AND subject_id = ? AND is_generated = 1`,
+      )
+      .all(req.user.id, subjectId);
+
+    const updateFileStmt = db.prepare(
+      `UPDATE subject_files
+       SET topics_json = ?, study_guide_json = ?
+       WHERE id = ? AND subject_id = ? AND user_id = ?`,
+    );
+
+    for (const f of allGeneratedFiles) {
+      const fTopics = safeJsonParse(f.topics_json, []);
+      const fGuide = safeJsonParse(f.study_guide_json, []);
+      const hasMatch =
+        fTopics.some(
+          (item) =>
+            item &&
+            (item.id === topicId ||
+              (targetTitleKey && normalizeKey(item.title) === targetTitleKey)),
+        ) ||
+        fGuide.some(
+          (item) =>
+            item &&
+            (item.topicId === topicId ||
+              (targetTitleKey && normalizeKey(item.title) === targetTitleKey)),
+        );
+      if (!hasMatch) continue;
+      updateFileStmt.run(
+        JSON.stringify(patchList(fTopics, false)),
+        JSON.stringify(patchList(fGuide, true)),
+        f.id,
+        subjectId,
+        req.user.id,
+      );
+    }
+
+    const updatedSubject = getSubjectWithFiles(db, req.user.id, subjectId);
+    return res.json({
+      topicId,
+      checkQuestions,
+      cached: false,
+      subject: updatedSubject,
+    });
   });
 
   app.post("/api/analyze", aiLimiter, async (req, res) => {

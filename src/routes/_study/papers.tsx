@@ -57,15 +57,29 @@ function formatSize(bytes: number) {
 }
 
 function PapersPage() {
-  const { currentSubject, papers, addPaper, removePaper } = useStudy();
+  const {
+    currentSubject,
+    papers,
+    addPaper,
+    removePaper,
+    activeFileIdBySubject,
+    setActiveFileId,
+  } = useStudy();
   const [viewing, setViewing] = useState<UploadedPaper | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
 
   const subjectId = currentSubject?.id ?? "general";
+  const activeFileId = currentSubject ? (activeFileIdBySubject[currentSubject.id] ?? null) : null;
+  const activeFile =
+    currentSubject && activeFileId
+      ? (currentSubject.files ?? []).find((f) => f.id === activeFileId && f.isGenerated) ?? null
+      : null;
   const subjectPapers = papers.filter((paper) => paper.subjectId === subjectId);
-  const expectedQuestions = sortByPriority(currentSubject?.expectedQuestions ?? []);
+  const expectedQuestions = sortByPriority(
+    activeFile ? (activeFile.expectedQuestions ?? []) : (currentSubject?.expectedQuestions ?? []),
+  );
 
   const onUpload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -114,7 +128,17 @@ function PapersPage() {
             : "Upload past question papers (PDF) and analyze a syllabus to see expected exam questions."
         }
         action={
-          <>
+          <div className="flex flex-wrap items-center gap-2">
+            {currentSubject && activeFile ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setActiveFileId(currentSubject.id, null)}
+              >
+                Show all files
+              </Button>
+            ) : null}
             <Button onClick={() => fileInput.current?.click()} disabled={uploading}>
               {uploading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -133,7 +157,7 @@ function PapersPage() {
                 void onUpload(event);
               }}
             />
-          </>
+          </div>
         }
       />
 

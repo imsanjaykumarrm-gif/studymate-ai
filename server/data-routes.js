@@ -1,8 +1,11 @@
 import crypto from "node:crypto";
 import express from "express";
 
+import { combineGeneratedFileMaterials, normalizeKey } from "./chunking.js";
 import { computeExamDate, computeRemainingDays, getDb, safeJsonParse } from "./db.js";
+import { combineSubjectSources } from "./subject-files.js";
 import {
+  answerTopicQuestionSchema,
   appendChatMessageSchema,
   createChatSchema,
   createPaperSchema,
@@ -10,8 +13,10 @@ import {
   formatZodError,
   profileSchema,
   quizAttemptSchema,
-  toggleCompletedSchema,
+  safeId,
+  safeTopicId,
   updateChatSchema,
+  updateSubjectFileMaterialSchema,
   updateSubjectSchema,
 } from "./validate.js";
 
@@ -51,6 +56,10 @@ function mapProfileRow(row) {
   };
 }
 
+export const SUBJECT_FILE_SELECT_COLS = `id, subject_id, category, file_name, page_count, char_count, size, is_legacy,
+  is_generated, topics_json, study_guide_json, expected_questions_json, quiz_json, flashcards_json,
+  generated_at, created_at`;
+
 export function mapSubjectFileRow(row) {
   return {
     id: row.id,
@@ -61,8 +70,107 @@ export function mapSubjectFileRow(row) {
     charCount: Number(row.char_count) || 0,
     size: Number(row.size) || 0,
     isLegacy: Boolean(row.is_legacy),
+    isGenerated: Boolean(row.is_generated),
+    generatedAt: row.generated_at ?? null,
+    topics: safeJsonParse(row.topics_json ?? "[]", []),
+    studyGuide: safeJsonParse(row.study_guide_json ?? "[]", []),
+    expectedQuestions: safeJsonParse(row.expected_questions_json ?? "[]", []),
+    quiz: safeJsonParse(row.quiz_json ?? "[]", []),
+    flashcards: safeJsonParse(row.flashcards_json ?? "[]", []),
     createdAt: row.created_at,
   };
+}
+
+export function rebuildSubjectCombinedMaterial(
+  db,
+  userId,
+  subjectId,
+  { preserveLegacyIfEmpty = false } = {},
+) {
+  const subjectRow = db
+    .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
+    .get(subjectId, userId);
+  if (!subjectRow) return null;
+
+  const allRows = db
+    .prepare(
+      `SELECT id, category, file_name, extracted_text, is_legacy, is_generated,
+              topics_json, study_guide_json, expected_questions_json, quiz_json, flashcards_json, created_at
+       FROM subject_files
+       WHERE user_id = ? AND subject_id = ?
+       ORDER BY created_at ASC`,
+    )
+    .all(userId, subjectId);
+
+  const sources = allRows
+    .map((r) => ({
+      category: r.category,
+      fileName: r.file_name,
+      text: String(r.extracted_text ?? "").trim(),
+    }))
+    .filter((s) => s.text.length > 0);
+  const { combinedText } = combineSubjectSources(sources);
+  const syllabusRow = allRows.find((r) => r.category === "syllabus");
+  const now = new Date().toISOString();
+
+  const generatedRows = allRows.filter((r) => Boolean(r.is_generated));
+
+  if (generatedRows.length > 0) {
+    const existingTopics = safeJsonParse(subjectRow.topics_json, []);
+    const generatedFiles = generatedRows.map((r) => ({
+      id: r.id,
+      fileName: r.file_name,
+      category: r.category,
+      topics: safeJsonParse(r.topics_json, []),
+      studyGuide: safeJsonParse(r.study_guide_json, []),
+      expectedQuestions: safeJsonParse(r.expected_questions_json, []),
+      quiz: safeJsonParse(r.quiz_json, []),
+      flashcards: safeJsonParse(r.flashcards_json, []),
+    }));
+
+    const combined = combineGeneratedFileMaterials(generatedFiles, {
+      subject: subjectRow.name,
+      existingTopics,
+    });
+
+    const nextFileName = syllabusRow?.file_name ?? subjectRow.file_name ?? null;
+    db.prepare(
+      `UPDATE subjects
+       SET file_name = ?, syllabus_text = ?,
+           topics_json = ?, study_guide_json = ?, expected_questions_json = ?,
+           quiz_json = ?, flashcards_json = ?, is_generated = 1, updated_at = ?
+       WHERE id = ? AND user_id = ?`,
+    ).run(
+      nextFileName,
+      combinedText,
+      JSON.stringify(combined.topics),
+      JSON.stringify(combined.studyGuide),
+      JSON.stringify(combined.expectedQuestions),
+      JSON.stringify(combined.quiz),
+      JSON.stringify(combined.flashcards),
+      now,
+      subjectId,
+      userId,
+    );
+  } else if (preserveLegacyIfEmpty && Boolean(subjectRow.is_generated)) {
+    const nextFileName = syllabusRow?.file_name ?? subjectRow.file_name ?? null;
+    db.prepare(
+      `UPDATE subjects
+       SET file_name = ?, updated_at = ?
+       WHERE id = ? AND user_id = ?`,
+    ).run(nextFileName, now, subjectId, userId);
+  } else {
+    const nextFileName = syllabusRow?.file_name ?? null;
+    db.prepare(
+      `UPDATE subjects
+       SET file_name = ?, syllabus_text = ?,
+           topics_json = '[]', study_guide_json = '[]', expected_questions_json = '[]',
+           quiz_json = '[]', flashcards_json = '[]', is_generated = 0, updated_at = ?
+       WHERE id = ? AND user_id = ?`,
+    ).run(nextFileName, combinedText, now, subjectId, userId);
+  }
+
+  return getSubjectWithFiles(db, userId, subjectId);
 }
 
 export function mapSubjectRow(row, files = []) {
@@ -101,7 +209,7 @@ export function mapSubjectRow(row, files = []) {
 export function getSubjectFilesMap(db, userId) {
   const rows = db
     .prepare(
-      `SELECT id, subject_id, category, file_name, page_count, char_count, size, is_legacy, created_at
+      `SELECT ${SUBJECT_FILE_SELECT_COLS}
        FROM subject_files
        WHERE user_id = ?
        ORDER BY created_at ASC`,
@@ -120,7 +228,7 @@ export function getSubjectFilesMap(db, userId) {
 export function getSubjectFilesForUser(db, userId, subjectId) {
   return db
     .prepare(
-      `SELECT id, subject_id, category, file_name, page_count, char_count, size, is_legacy, created_at
+      `SELECT ${SUBJECT_FILE_SELECT_COLS}
        FROM subject_files
        WHERE user_id = ? AND subject_id = ?
        ORDER BY created_at ASC`,
@@ -367,6 +475,72 @@ export function createDataRouter() {
     return res.json({ files });
   });
 
+  router.get("/subjects/:id/files/:fileId/material", (req, res) => {
+    const db = getDb();
+    if (!ensureUserOwnsSubject(db, req.user.id, req.params.id)) {
+      return res.status(404).json({ error: "Subject not found." });
+    }
+    const fileRow = db
+      .prepare(
+        `SELECT ${SUBJECT_FILE_SELECT_COLS}
+         FROM subject_files
+         WHERE id = ? AND subject_id = ? AND user_id = ?`,
+      )
+      .get(req.params.fileId, req.params.id, req.user.id);
+    if (!fileRow) {
+      return res.status(404).json({ error: "File not found." });
+    }
+    return res.json({ file: mapSubjectFileRow(fileRow) });
+  });
+
+  router.patch("/subjects/:id/files/:fileId", (req, res) => {
+    const parsed = updateSubjectFileMaterialSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: formatZodError(parsed.error) });
+    }
+
+    const db = getDb();
+    if (!ensureUserOwnsSubject(db, req.user.id, req.params.id)) {
+      return res.status(404).json({ error: "Subject not found." });
+    }
+
+    const fileRow = db
+      .prepare("SELECT id FROM subject_files WHERE id = ? AND subject_id = ? AND user_id = ?")
+      .get(req.params.fileId, req.params.id, req.user.id);
+    if (!fileRow) {
+      return res.status(404).json({ error: "File not found." });
+    }
+
+    const fields = [];
+    const values = [];
+    if (parsed.data.quiz !== undefined) {
+      fields.push("quiz_json = ?");
+      values.push(JSON.stringify(parsed.data.quiz));
+    }
+    if (parsed.data.flashcards !== undefined) {
+      fields.push("flashcards_json = ?");
+      values.push(JSON.stringify(parsed.data.flashcards));
+    }
+    values.push(req.params.fileId, req.params.id, req.user.id);
+
+    db.prepare(
+      `UPDATE subject_files SET ${fields.join(", ")} WHERE id = ? AND subject_id = ? AND user_id = ?`,
+    ).run(...values);
+
+    const subject = rebuildSubjectCombinedMaterial(db, req.user.id, req.params.id, {
+      preserveLegacyIfEmpty: true,
+    });
+    const updatedRow = db
+      .prepare(
+        `SELECT ${SUBJECT_FILE_SELECT_COLS}
+         FROM subject_files
+         WHERE id = ? AND subject_id = ? AND user_id = ?`,
+      )
+      .get(req.params.fileId, req.params.id, req.user.id);
+
+    return res.json({ file: mapSubjectFileRow(updatedRow), subject });
+  });
+
   router.delete("/subjects/:id/files/:fileId", (req, res) => {
     const db = getDb();
     const subjectRow = db
@@ -378,7 +552,7 @@ export function createDataRouter() {
 
     const fileRow = db
       .prepare(
-        "SELECT id, category, file_name, is_legacy FROM subject_files WHERE id = ? AND subject_id = ? AND user_id = ?",
+        "SELECT id, category, file_name, is_legacy, is_generated FROM subject_files WHERE id = ? AND subject_id = ? AND user_id = ?",
       )
       .get(req.params.fileId, req.params.id, req.user.id);
     if (!fileRow) {
@@ -389,15 +563,13 @@ export function createDataRouter() {
       "DELETE FROM subject_files WHERE id = ? AND subject_id = ? AND user_id = ?",
     ).run(req.params.fileId, req.params.id, req.user.id);
 
-    // If deleting a syllabus file on a subject that hasn't generated study material yet,
-    // clear file_name/syllabus_text so the slot cleanly shows as empty again.
-    if (fileRow.category === "syllabus" && !subjectRow.is_generated) {
-      db.prepare(
-        "UPDATE subjects SET file_name = NULL, syllabus_text = '', updated_at = ? WHERE id = ? AND user_id = ?",
-      ).run(new Date().toISOString(), req.params.id, req.user.id);
-    }
+    // Rebuild the subject's combined material from remaining generated files.
+    // Preserve legacy subject material only when deleting an ungenerated non-legacy file.
+    const preserveLegacyIfEmpty = !fileRow.is_generated && !fileRow.is_legacy;
+    const subject = rebuildSubjectCombinedMaterial(db, req.user.id, req.params.id, {
+      preserveLegacyIfEmpty,
+    });
 
-    const subject = getSubjectWithFiles(db, req.user.id, req.params.id);
     return res.json({ ok: true, id: req.params.fileId, subject });
   });
 
@@ -534,45 +706,145 @@ export function createDataRouter() {
     return res.json({ ok: true, id: req.params.id });
   });
 
-  // Study guide topic completion
+  // Manual topic completion is disabled; topics are completed automatically via check questions
   router.put("/subjects/:id/completed", (req, res) => {
-    const parsed = toggleCompletedSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: formatZodError(parsed.error) });
-    }
-
     const db = getDb();
     if (!ensureUserOwnsSubject(db, req.user.id, req.params.id)) {
       return res.status(404).json({ error: "Subject not found." });
     }
+    return res.status(403).json({
+      error: "Topics are marked completed automatically when you answer a check question correctly.",
+    });
+  });
 
-    const { topicId, completed: desired } = parsed.data;
-    const existing = db
+  // Verify a topic check-question answer server-side and auto-complete the topic if correct
+  router.post("/subjects/:id/topics/:topicId/answer", (req, res) => {
+    const subjectIdParsed = safeId.safeParse(req.params.id);
+    const topicIdParsed = safeTopicId.safeParse(req.params.topicId);
+    if (!subjectIdParsed.success || !topicIdParsed.success) {
+      return res.status(400).json({ error: "Invalid subject or topic ID." });
+    }
+
+    const parsed = answerTopicQuestionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: formatZodError(parsed.error) });
+    }
+
+    const subjectId = subjectIdParsed.data;
+    const topicId = topicIdParsed.data;
+    const { questionId, selectedIndex, fileId } = parsed.data;
+
+    const db = getDb();
+    const subjectRow = db
+      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
+      .get(subjectId, req.user.id);
+    if (!subjectRow) {
+      return res.status(404).json({ error: "Subject not found." });
+    }
+
+    const subjectTopics = safeJsonParse(subjectRow.topics_json, []);
+    const subjectGuide = safeJsonParse(subjectRow.study_guide_json, []);
+
+    let candidateTopics = [];
+    let candidateGuide = [];
+    if (fileId) {
+      const fileRow = db
+        .prepare(
+          `SELECT topics_json, study_guide_json
+           FROM subject_files
+           WHERE id = ? AND subject_id = ? AND user_id = ?`,
+        )
+        .get(fileId, subjectId, req.user.id);
+      if (!fileRow) {
+        return res.status(404).json({ error: "File not found." });
+      }
+      candidateTopics = safeJsonParse(fileRow.topics_json, []);
+      candidateGuide = safeJsonParse(fileRow.study_guide_json, []);
+    }
+
+    const findTopicEntry = (guideList, topicList) => {
+      const g = guideList.find((item) => item && item.topicId === topicId);
+      const t = topicList.find((item) => item && item.id === topicId);
+      return { g, t };
+    };
+
+    let found = fileId
+      ? findTopicEntry(candidateGuide, candidateTopics)
+      : findTopicEntry(subjectGuide, subjectTopics);
+    if (!found.g && !found.t) {
+      found = findTopicEntry(subjectGuide, subjectTopics);
+    }
+
+    const topicEntry = found.g || found.t;
+    if (!topicEntry) {
+      return res.status(404).json({ error: "Topic not found." });
+    }
+
+    const checkQuestions =
+      Array.isArray(found.g?.checkQuestions) && found.g.checkQuestions.length > 0
+        ? found.g.checkQuestions
+        : Array.isArray(found.t?.checkQuestions)
+          ? found.t.checkQuestions
+          : [];
+
+    const question = checkQuestions.find((q) => q && q.id === questionId);
+    if (!question || !Array.isArray(question.options)) {
+      return res.status(404).json({ error: "Question not found for this topic." });
+    }
+
+    if (selectedIndex < 0 || selectedIndex >= question.options.length) {
+      return res.status(400).json({ error: "Selected option is invalid." });
+    }
+
+    const correct = selectedIndex === Number(question.answer);
+    const topicTitleKey = normalizeKey(topicEntry.title);
+
+    // Ensure the topic completion is recorded for this exact topicId AND any matching combined topic ID
+    const targetIds = new Set([topicId]);
+    if (topicTitleKey) {
+      for (const st of subjectTopics) {
+        if (st && st.id && normalizeKey(st.title) === topicTitleKey) {
+          targetIds.add(st.id);
+        }
+      }
+    }
+
+    const existingBefore = db
       .prepare(
         "SELECT 1 FROM completed_topics WHERE user_id = ? AND subject_id = ? AND topic_id = ?",
       )
-      .get(req.user.id, req.params.id, topicId);
+      .get(req.user.id, subjectId, topicId);
 
-    const shouldComplete = desired !== undefined ? desired : !existing;
+    const now = new Date().toISOString();
+    let newlyCompleted = false;
 
-    if (shouldComplete && !existing) {
-      db.prepare(
-        "INSERT INTO completed_topics (user_id, subject_id, topic_id, completed_at) VALUES (?, ?, ?, ?)",
-      ).run(req.user.id, req.params.id, topicId, new Date().toISOString());
-    } else if (!shouldComplete && existing) {
-      db.prepare(
-        "DELETE FROM completed_topics WHERE user_id = ? AND subject_id = ? AND topic_id = ?",
-      ).run(req.user.id, req.params.id, topicId);
+    if (correct) {
+      const insertStmt = db.prepare(
+        `INSERT OR IGNORE INTO completed_topics (user_id, subject_id, topic_id, completed_at)
+         VALUES (?, ?, ?, ?)`,
+      );
+      for (const idToMark of targetIds) {
+        const info = insertStmt.run(req.user.id, subjectId, idToMark, now);
+        if (idToMark === topicId && info.changes > 0) {
+          newlyCompleted = true;
+        }
+      }
     }
 
     const rows = db
       .prepare(
         "SELECT topic_id FROM completed_topics WHERE user_id = ? AND subject_id = ?",
       )
-      .all(req.user.id, req.params.id);
+      .all(req.user.id, subjectId);
 
     return res.json({
-      subjectId: req.params.id,
+      correct,
+      newlyCompleted,
+      alreadyCompleted: Boolean(existingBefore),
+      correctIndex: Number(question.answer),
+      explanation: String(question.explanation ?? ""),
+      subjectId,
+      topicId,
       completedTopicIds: rows.map((row) => row.topic_id),
     });
   });

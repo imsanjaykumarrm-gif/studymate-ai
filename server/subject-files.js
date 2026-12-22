@@ -4,6 +4,9 @@ export const MAX_NOTES_PER_SUBJECT = 20;
 export const NO_FILES_MESSAGE =
   "Please upload at least one PDF (Syllabus, Notes, or Textbook) before generating study material.";
 
+export const ALREADY_GENERATED_MESSAGE =
+  "Everything is already generated. Upload a new PDF to generate more study material.";
+
 export const SHORT_CONTENT_MESSAGE =
   "This file only has a small amount of text (for example, just headings like \"Unit 1, Unit 2\"). Please also upload your Notes or a Textbook PDF so I can generate detailed study material.";
 

@@ -457,40 +457,133 @@ describe("subject workspace API, legacy migration, and user isolation", () => {
     const delNoteBody = await delNote.json();
     expect(delNoteBody.subject.files).toHaveLength(3);
 
-    // 8. Generate from all remaining files together (Syllabus + Notes 1 + Textbook)
-    mockGenerateContent.mockImplementationOnce(async ({ contents }) => {
+    // 8. Generate separately for each of the 3 new files (Syllabus + Notes 1 + Textbook)
+    // and merge into the subject's combined view without duplicate topics.
+    const seenPrompts: string[] = [];
+    mockGenerateContent.mockImplementation(async ({ contents }) => {
       const prompt = String(contents);
-      expect(prompt).toContain("=== SYLLABUS: short-syllabus.pdf ===");
-      expect(prompt).toContain("=== NOTES: notes-unit1.pdf ===");
-      expect(prompt).toContain("=== TEXTBOOK: dbms-textbook.pdf ===");
+      seenPrompts.push(prompt);
+
+      if (prompt.includes("Generate practice quiz questions and study flashcards")) {
+        const isBook = prompt.includes("dbms-textbook.pdf");
+        const isNote = prompt.includes("notes-unit1.pdf");
+        return {
+          text: JSON.stringify({
+            questions: [
+              {
+                id: "q-1",
+                topicTitle: isBook ? "B+ Tree Indexing" : "Normalization",
+                question: isBook
+                  ? "Which structure is used for B+ tree indexing?"
+                  : isNote
+                    ? "Which normal form removes transitive dependencies?"
+                    : "Which unit covers database schema design?",
+                options: ["Option A", "Option B", "Option C", "Option D"],
+                answer: 1,
+                explanation: "Key concept from this file.",
+              },
+            ],
+            flashcards: [
+              {
+                id: "fc-1",
+                topicTitle: isBook ? "B+ Tree Indexing" : "Normalization",
+                priority: "High",
+                front: isBook ? "B+ Tree" : isNote ? "3NF" : "DBMS Syllabus Overview",
+                back: "Concise revision answer.",
+                hint: "Core definition",
+              },
+            ],
+          }),
+        };
+      }
+
+      const isBook = prompt.includes("=== TEXTBOOK: dbms-textbook.pdf ===");
+      const isNote = prompt.includes("=== NOTES: notes-unit1.pdf ===");
       return {
         text: JSON.stringify({
-          topics: [
-            {
-              id: "topic-1",
-              title: "Normalization",
-              priority: "High",
-              reason: "Asked frequently in exams.",
-              summary: "Removing redundancy with 1NF, 2NF, 3NF, BCNF.",
-              points: ["1NF", "2NF", "3NF"],
-            },
-          ],
-          studyGuide: [
-            {
-              topicId: "topic-1",
-              order: 1,
-              title: "Normalization",
-              priority: "High",
-              estimatedTime: "1 hour",
-              tips: "Practice decomposition.",
-            },
-          ],
+          topics: isBook
+            ? [
+                {
+                  id: "topic-1",
+                  title: "B+ Tree Indexing",
+                  priority: "High",
+                  reason: "Core indexing topic.",
+                  summary: "Balanced trees for fast disk lookup.",
+                  points: ["Internal nodes store keys", "Leaf nodes linked"],
+                  checkQuestions: [
+                    {
+                      id: "chk-1",
+                      question: "Where are data pointers stored in a B+ tree?",
+                      options: ["Root only", "Leaf nodes", "Header", "Stack"],
+                      answer: 1,
+                      explanation: "B+ trees keep all data pointers in leaf nodes.",
+                    },
+                    {
+                      id: "chk-2",
+                      question: "Why are B+ tree leaves linked?",
+                      options: ["Faster range queries", "More RAM", "Less disk", "Hashing"],
+                      answer: 0,
+                      explanation: "Linked leaves speed up sequential scans.",
+                    },
+                  ],
+                },
+                {
+                  id: "topic-2",
+                  title: "Normalization",
+                  priority: "Medium",
+                  reason: "Mentioned briefly in textbook.",
+                  summary: "Organizing tables cleanly.",
+                  points: ["Reduce anomalies"],
+                },
+              ]
+            : isNote
+              ? [
+                  {
+                    id: "topic-1",
+                    title: "Normalization",
+                    priority: "High",
+                    reason: "Asked frequently in exams.",
+                    summary: "Removing redundancy with 1NF, 2NF, 3NF, BCNF.",
+                    points: ["1NF", "2NF", "3NF"],
+                    checkQuestions: [
+                      {
+                        id: "chk-1",
+                        question: "Which normal form eliminates partial dependency?",
+                        options: ["1NF", "2NF", "3NF", "BCNF"],
+                        answer: 1,
+                        explanation: "2NF removes partial dependencies on composite keys.",
+                      },
+                      {
+                        id: "chk-2",
+                        question: "Which normal form eliminates transitive dependency?",
+                        options: ["1NF", "2NF", "3NF", "0NF"],
+                        answer: 2,
+                        explanation: "3NF removes transitive dependencies.",
+                      },
+                    ],
+                  },
+                ]
+              : [
+                  {
+                    id: "topic-1",
+                    title: "DBMS Syllabus Outline",
+                    priority: "Low",
+                    reason: "Overview of units.",
+                    summary: "Course structure covering units 1 through 5.",
+                    points: ["Unit 1", "Unit 2"],
+                  },
+                ],
+          studyGuide: [],
           expectedQuestions: [
             {
               id: "eq-1",
-              question: "Explain 3NF and BCNF with examples.",
-              topicTitle: "Normalization",
-              priority: "High",
+              question: isBook
+                ? "Explain B+ tree indexing."
+                : isNote
+                  ? "Explain 3NF and BCNF with examples."
+                  : "List the main units of DBMS.",
+              topicTitle: isBook ? "B+ Tree Indexing" : "Normalization",
+              priority: isBook || isNote ? "High" : "Low",
               marks: 10,
               type: "Long Answer",
             },
@@ -505,11 +598,266 @@ describe("subject workspace API, legacy migration, and user isolation", () => {
     });
     expect(genAll.status).toBe(200);
     const genAllBody = await genAll.json();
+    expect(genAllBody.alreadyGenerated).toBe(false);
+    expect(genAllBody.generatedCount).toBe(3);
     expect(genAllBody.subject.isGenerated).toBe(true);
-    expect(genAllBody.subject.topics).toHaveLength(1);
-    expect(genAllBody.subject.topics[0].title).toBe("Normalization");
+    // Deduplicated "Normalization" (appeared in both notes-unit1 & dbms-textbook)
+    expect(genAllBody.subject.topics).toHaveLength(3);
+    expect(
+      genAllBody.subject.topics.filter((t: { title: string }) => t.title === "Normalization"),
+    ).toHaveLength(1);
+    const normTopic = genAllBody.subject.topics.find(
+      (t: { title: string }) => t.title === "Normalization",
+    );
+    expect(normTopic.priority).toBe("High");
+    expect(normTopic.checkQuestions).toHaveLength(2);
+    // Each file stores its own material separately and is marked Generated
+    expect(genAllBody.subject.files.every((f: { isGenerated: boolean }) => f.isGenerated)).toBe(
+      true,
+    );
+    expect(genAllBody.subject.quiz.length).toBeGreaterThanOrEqual(2);
+    expect(genAllBody.subject.flashcards.length).toBeGreaterThanOrEqual(2);
 
-    // 9. Cross-user isolation: Bob signs up and cannot access Alice's subject or files
+    // 8b. Calling Generate again when nothing is New must NOT call Gemini
+    const callsBeforeRepeat = mockGenerateContent.mock.calls.length;
+    const genRepeat = await fetch(`${base}/api/subjects/${dbms.id}/generate`, {
+      method: "POST",
+      headers: { Cookie: aliceCookie },
+    });
+    expect(genRepeat.status).toBe(200);
+    const genRepeatBody = await genRepeat.json();
+    expect(genRepeatBody.alreadyGenerated).toBe(true);
+    expect(genRepeatBody.generatedCount).toBe(0);
+    expect(mockGenerateContent.mock.calls.length).toBe(callsBeforeRepeat);
+
+    // 8c. Read saved material for a single generated file immediately (no AI call)
+    const note1File = genAllBody.subject.files.find(
+      (f: { fileName: string }) => f.fileName === "notes-unit1.pdf",
+    );
+    const fileMatRes = await fetch(`${base}/api/subjects/${dbms.id}/files/${note1File.id}/material`, {
+      headers: { Cookie: aliceCookie },
+    });
+    expect(fileMatRes.status).toBe(200);
+    const fileMat = await fileMatRes.json();
+    expect(fileMat.file.isGenerated).toBe(true);
+    expect(fileMat.file.topics).toHaveLength(1);
+    expect(fileMat.file.quiz).toHaveLength(1);
+    expect(fileMat.file.flashcards).toHaveLength(1);
+    expect(mockGenerateContent.mock.calls.length).toBe(callsBeforeRepeat);
+
+    // 8d. Add a NEW Notes PDF -> only the new file is "New", Generate processes ONLY that file
+    const note3Form = new FormData();
+    note3Form.append("category", "notes");
+    note3Form.append(
+      "file",
+      new Blob([buildPdf("Query optimization, cost estimation, and join execution plans.")], {
+        type: "application/pdf",
+      }),
+      "notes-unit3.pdf",
+    );
+    const upNote3 = await fetch(`${base}/api/subjects/${dbms.id}/files`, {
+      method: "POST",
+      headers: { Cookie: aliceCookie },
+      body: note3Form,
+    });
+    expect(upNote3.status).toBe(201);
+    const upNote3Body = await upNote3.json();
+    expect(upNote3Body.file.isGenerated).toBe(false);
+
+    mockGenerateContent.mockClear();
+    mockGenerateContent.mockImplementation(async ({ contents }) => {
+      const prompt = String(contents);
+      expect(prompt).toContain("notes-unit3.pdf");
+      expect(prompt).not.toContain("notes-unit1.pdf");
+      expect(prompt).not.toContain("dbms-textbook.pdf");
+      if (prompt.includes("Generate practice quiz questions and study flashcards")) {
+        return {
+          text: JSON.stringify({
+            questions: [
+              {
+                id: "q-1",
+                topicTitle: "Query Optimization",
+                question: "What does a query optimizer choose?",
+                options: ["Low-cost plan", "Random plan", "Slowest plan", "No plan"],
+                answer: 0,
+                explanation: "It picks the lowest estimated cost plan.",
+              },
+            ],
+            flashcards: [
+              {
+                id: "fc-1",
+                topicTitle: "Query Optimization",
+                priority: "Medium",
+                front: "Query Optimizer",
+                back: "Chooses an efficient execution plan.",
+                hint: "Cost-based",
+              },
+            ],
+          }),
+        };
+      }
+      return {
+        text: JSON.stringify({
+          topics: [
+            {
+              id: "topic-1",
+              title: "Query Optimization",
+              priority: "Medium",
+              reason: "Common exam question.",
+              summary: "Choosing the best execution plan.",
+              points: ["Cost estimation", "Join ordering"],
+              checkQuestions: [
+                {
+                  id: "chk-1",
+                  question: "Cost-based optimization estimates what?",
+                  options: ["Execution cost", "User age", "File name", "Font size"],
+                  answer: 0,
+                  explanation: "It estimates I/O and CPU execution cost.",
+                },
+                {
+                  id: "chk-2",
+                  question: "Which join algorithm uses hashing?",
+                  options: ["Hash join", "Sort join", "Loop join", "Null join"],
+                  answer: 0,
+                  explanation: "Hash join partitions rows using a hash function.",
+                },
+              ],
+            },
+          ],
+          studyGuide: [],
+          expectedQuestions: [
+            {
+              id: "eq-1",
+              question: "Explain cost-based query optimization.",
+              topicTitle: "Query Optimization",
+              priority: "Medium",
+              marks: 10,
+              type: "Long Answer",
+            },
+          ],
+        }),
+      };
+    });
+
+    const genNewOnly = await fetch(`${base}/api/subjects/${dbms.id}/generate`, {
+      method: "POST",
+      headers: { Cookie: aliceCookie },
+    });
+    expect(genNewOnly.status).toBe(200);
+    const genNewOnlyBody = await genNewOnly.json();
+    expect(genNewOnlyBody.generatedCount).toBe(1);
+    expect(genNewOnlyBody.generatedFileIds).toEqual([upNote3Body.file.id]);
+    expect(genNewOnlyBody.subject.topics).toHaveLength(4);
+    expect(mockGenerateContent).toHaveBeenCalledTimes(2); // 1 analysis + 1 quiz/flashcards for ONLY notes-unit3.pdf
+
+    // 8e. Deleting notes-unit3.pdf removes its material from the combined view
+    const delNote3 = await fetch(`${base}/api/subjects/${dbms.id}/files/${upNote3Body.file.id}`, {
+      method: "DELETE",
+      headers: { Cookie: aliceCookie },
+    });
+    expect(delNote3.status).toBe(200);
+    const delNote3Body = await delNote3.json();
+    expect(
+      delNote3Body.subject.topics.some(
+        (t: { title: string }) => t.title === "Query Optimization",
+      ),
+    ).toBe(false);
+    expect(delNote3Body.subject.topics).toHaveLength(3);
+
+    // 8f. Automatic topic completion: manual PUT /completed is blocked (403)
+    const manualComplete = await fetch(`${base}/api/subjects/${dbms.id}/completed`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: aliceCookie },
+      body: JSON.stringify({ topicId: normTopic.id, completed: true }),
+    });
+    expect(manualComplete.status).toBe(403);
+
+    // Wrong answer does NOT complete the topic
+    const wrongAns = await fetch(`${base}/api/subjects/${dbms.id}/topics/${normTopic.id}/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: aliceCookie },
+      body: JSON.stringify({
+        questionId: normTopic.checkQuestions[0].id,
+        selectedIndex: (normTopic.checkQuestions[0].answer + 1) % 4,
+      }),
+    });
+    expect(wrongAns.status).toBe(200);
+    const wrongBody = await wrongAns.json();
+    expect(wrongBody.correct).toBe(false);
+    expect(wrongBody.newlyCompleted).toBe(false);
+    expect(wrongBody.completedTopicIds).not.toContain(normTopic.id);
+
+    // Invalid selectedIndex rejected by Zod (400)
+    const badAns = await fetch(`${base}/api/subjects/${dbms.id}/topics/${normTopic.id}/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: aliceCookie },
+      body: JSON.stringify({
+        questionId: normTopic.checkQuestions[0].id,
+        selectedIndex: 99,
+      }),
+    });
+    expect(badAns.status).toBe(400);
+
+    // Correct answer marks the topic Completed automatically and persists per user
+    const rightAns = await fetch(`${base}/api/subjects/${dbms.id}/topics/${normTopic.id}/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: aliceCookie },
+      body: JSON.stringify({
+        questionId: normTopic.checkQuestions[0].id,
+        selectedIndex: normTopic.checkQuestions[0].answer,
+      }),
+    });
+    expect(rightAns.status).toBe(200);
+    const rightBody = await rightAns.json();
+    expect(rightBody.correct).toBe(true);
+    expect(rightBody.newlyCompleted).toBe(true);
+    expect(rightBody.completedTopicIds).toContain(normTopic.id);
+
+    // 8g. Old legacy subject with NO checkQuestions lazily generates them once, then caches
+    mockGenerateContent.mockClear();
+    mockGenerateContent.mockResolvedValueOnce({
+      text: JSON.stringify({
+        checkQuestions: [
+          {
+            id: "chk-1",
+            question: "Which scheduling algorithm gives every process a fixed time slice?",
+            options: ["FCFS", "Round Robin", "SJF", "LIFO"],
+            answer: 1,
+            explanation: "Round Robin uses a time quantum for each process.",
+          },
+          {
+            id: "chk-2",
+            question: "Which scheduling algorithm is non-preemptive by default?",
+            options: ["Round Robin", "FCFS", "SRTF", "MLFQ"],
+            answer: 1,
+            explanation: "First-Come First-Served runs jobs to completion.",
+          },
+        ],
+      }),
+    });
+
+    const lazyFirst = await fetch(`${base}/api/subjects/sub-legacy/topics/topic-1/questions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: aliceCookie },
+      body: JSON.stringify({}),
+    });
+    expect(lazyFirst.status).toBe(200);
+    const lazyFirstBody = await lazyFirst.json();
+    expect(lazyFirstBody.cached).toBe(false);
+    expect(lazyFirstBody.checkQuestions).toHaveLength(2);
+    expect(mockGenerateContent).toHaveBeenCalledTimes(1);
+
+    const lazySecond = await fetch(`${base}/api/subjects/sub-legacy/topics/topic-1/questions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: aliceCookie },
+      body: JSON.stringify({}),
+    });
+    expect(lazySecond.status).toBe(200);
+    const lazySecondBody = await lazySecond.json();
+    expect(lazySecondBody.cached).toBe(true);
+    expect(mockGenerateContent).toHaveBeenCalledTimes(1); // No new AI call!
+
+    // 9. Cross-user isolation: Bob signs up and cannot access Alice's subject, files, or questions
     const bobSignup = await fetch(`${base}/api/auth/signup`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -522,6 +870,29 @@ describe("subject workspace API, legacy migration, and user isolation", () => {
       headers: { Cookie: bobCookie },
     });
     expect(bobGet.status).toBe(404);
+
+    const bobFileMat = await fetch(
+      `${base}/api/subjects/${dbms.id}/files/${note1File.id}/material`,
+      { headers: { Cookie: bobCookie } },
+    );
+    expect(bobFileMat.status).toBe(404);
+
+    const bobQ = await fetch(`${base}/api/subjects/sub-legacy/topics/topic-1/questions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: bobCookie },
+      body: JSON.stringify({}),
+    });
+    expect(bobQ.status).toBe(404);
+
+    const bobAns = await fetch(`${base}/api/subjects/${dbms.id}/topics/${normTopic.id}/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: bobCookie },
+      body: JSON.stringify({
+        questionId: normTopic.checkQuestions[0].id,
+        selectedIndex: normTopic.checkQuestions[0].answer,
+      }),
+    });
+    expect(bobAns.status).toBe(404);
 
     const bobUpload = new FormData();
     bobUpload.append("category", "notes");

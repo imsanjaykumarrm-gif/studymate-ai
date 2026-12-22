@@ -1,6 +1,14 @@
 export type Priority = "High" | "Medium" | "Low";
 export type StudentKind = "school" | "college";
 
+export type TopicCheckQuestion = {
+  id: string;
+  question: string;
+  options: string[];
+  answer: number;
+  explanation?: string;
+};
+
 export type Topic = {
   id: string;
   title: string;
@@ -8,6 +16,9 @@ export type Topic = {
   reason?: string;
   summary: string;
   points: string[];
+  checkQuestions?: TopicCheckQuestion[];
+  sourceFileIds?: string[];
+  sourceFileNames?: string[];
   question?: string;
   options?: string[];
   answer?: number;
@@ -22,6 +33,9 @@ export type StudyGuideItem = {
   reason: string;
   summary: string;
   points: string[];
+  checkQuestions?: TopicCheckQuestion[];
+  sourceFileIds?: string[];
+  sourceFileNames?: string[];
   estimatedTime: string;
   tips: string;
 };
@@ -92,6 +106,13 @@ export type SubjectFile = {
   charCount: number;
   size: number;
   isLegacy?: boolean;
+  isGenerated?: boolean;
+  generatedAt?: string | null;
+  topics?: Topic[];
+  studyGuide?: StudyGuideItem[];
+  expectedQuestions?: ExpectedQuestion[];
+  quiz?: QuizQuestion[];
+  flashcards?: FlashcardItem[];
   createdAt?: string;
 };
 
