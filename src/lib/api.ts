@@ -8,6 +8,8 @@ import type {
   StudentKind,
   StudyGuideItem,
   Subject,
+  SubjectFile,
+  SubjectFileCategory,
   Topic,
   UploadedPaper,
 } from "./study-data";
@@ -109,6 +111,10 @@ export type UserProfile = {
   isStudent: boolean;
   kind: StudentKind;
   institution: string;
+  degree: string;
+  course: string;
+  klass: string;
+  board: string;
 };
 
 export type ApiChatMessage = { role: "user" | "ai"; text: string };
@@ -136,6 +142,7 @@ export type MeResponse = {
 export type BootstrapResponse = {
   user: AuthUser;
   profile: UserProfile;
+  profileSaved?: boolean;
   profileCompleted: boolean;
   subjects: Subject[];
   completed: Record<string, string[]>;
@@ -271,12 +278,15 @@ export function getBootstrap(): Promise<BootstrapResponse> {
 
 export function saveProfileApi(
   profile: UserProfile,
-): Promise<{ profile: UserProfile; profileCompleted: boolean }> {
-  return requestJson<{ profile: UserProfile; profileCompleted: boolean }>("/api/profile", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(profile),
-  });
+): Promise<{ profile: UserProfile; profileSaved?: boolean; profileCompleted: boolean }> {
+  return requestJson<{ profile: UserProfile; profileSaved?: boolean; profileCompleted: boolean }>(
+    "/api/profile",
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(profile),
+    },
+  );
 }
 
 // ---------- Subjects & Study Progress ----------
@@ -319,6 +329,44 @@ export function deleteSubjectApi(id: string): Promise<{ ok: boolean; id: string 
   return requestJson<{ ok: boolean; id: string }>(`/api/subjects/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+export function uploadSubjectFileApi(
+  subjectId: string,
+  category: SubjectFileCategory,
+  file: File,
+): Promise<{ file: SubjectFile; subject: Subject }> {
+  const formData = new FormData();
+  formData.append("category", category);
+  formData.append("file", file);
+  return requestJson<{ file: SubjectFile; subject: Subject }>(
+    `/api/subjects/${encodeURIComponent(subjectId)}/files`,
+    {
+      method: "POST",
+      body: formData,
+    },
+  );
+}
+
+export function deleteSubjectFileApi(
+  subjectId: string,
+  fileId: string,
+): Promise<{ ok: boolean; id: string; subject: Subject }> {
+  return requestJson<{ ok: boolean; id: string; subject: Subject }>(
+    `/api/subjects/${encodeURIComponent(subjectId)}/files/${encodeURIComponent(fileId)}`,
+    {
+      method: "DELETE",
+    },
+  );
+}
+
+export function generateSubjectMaterialApi(subjectId: string): Promise<{ subject: Subject }> {
+  return requestJson<{ subject: Subject }>(
+    `/api/subjects/${encodeURIComponent(subjectId)}/generate`,
+    {
+      method: "POST",
+    },
+  );
 }
 
 export function toggleCompletedApi(

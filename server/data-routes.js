@@ -21,7 +21,20 @@ const DEFAULT_PROFILE = {
   isStudent: true,
   kind: "college",
   institution: "",
+  degree: "",
+  course: "",
+  klass: "",
+  board: "",
 };
+
+export function isProfileComplete(row) {
+  if (!row) return false;
+  if (!Boolean(row.is_student)) return true;
+  if (row.kind === "school") {
+    return Boolean(String(row.klass ?? "").trim() && String(row.board ?? "").trim());
+  }
+  return Boolean(String(row.degree ?? "").trim() && String(row.course ?? "").trim());
+}
 
 function mapProfileRow(row) {
   if (!row) return null;
@@ -31,11 +44,34 @@ function mapProfileRow(row) {
     isStudent: Boolean(row.is_student),
     kind: row.kind === "school" ? "school" : "college",
     institution: row.institution ?? "",
+    degree: row.degree ?? "",
+    course: row.course ?? "",
+    klass: row.klass ?? "",
+    board: row.board ?? "",
   };
 }
 
-function mapSubjectRow(row) {
+export function mapSubjectFileRow(row) {
+  return {
+    id: row.id,
+    subjectId: row.subject_id,
+    category: row.category,
+    fileName: row.file_name,
+    pageCount: Number(row.page_count) || 1,
+    charCount: Number(row.char_count) || 0,
+    size: Number(row.size) || 0,
+    isLegacy: Boolean(row.is_legacy),
+    createdAt: row.created_at,
+  };
+}
+
+export function mapSubjectRow(row, files = []) {
   const remaining = computeRemainingDays(row.exam_date, row.exam_in_days);
+  const hasSyllabusFile = files.some((file) => file.category === "syllabus");
+  const hasLegacySyllabus =
+    !hasSyllabusFile &&
+    Boolean(String(row.syllabus_text ?? "").trim() || String(row.file_name ?? "").trim());
+
   return {
     id: row.id,
     name: row.name,
@@ -49,6 +85,8 @@ function mapSubjectRow(row) {
     fileName: row.file_name ?? null,
     syllabusId: row.syllabus_id ?? undefined,
     syllabusText: row.syllabus_text ?? "",
+    files,
+    hasLegacySyllabus,
     topics: safeJsonParse(row.topics_json, []),
     studyGuide: safeJsonParse(row.study_guide_json, []),
     expectedQuestions: safeJsonParse(row.expected_questions_json, []),
@@ -58,6 +96,46 @@ function mapSubjectRow(row) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+export function getSubjectFilesMap(db, userId) {
+  const rows = db
+    .prepare(
+      `SELECT id, subject_id, category, file_name, page_count, char_count, size, is_legacy, created_at
+       FROM subject_files
+       WHERE user_id = ?
+       ORDER BY created_at ASC`,
+    )
+    .all(userId);
+  const map = new Map();
+  for (const row of rows) {
+    const file = mapSubjectFileRow(row);
+    const list = map.get(file.subjectId) ?? [];
+    list.push(file);
+    map.set(file.subjectId, list);
+  }
+  return map;
+}
+
+export function getSubjectFilesForUser(db, userId, subjectId) {
+  return db
+    .prepare(
+      `SELECT id, subject_id, category, file_name, page_count, char_count, size, is_legacy, created_at
+       FROM subject_files
+       WHERE user_id = ? AND subject_id = ?
+       ORDER BY created_at ASC`,
+    )
+    .all(userId, subjectId)
+    .map(mapSubjectFileRow);
+}
+
+export function getSubjectWithFiles(db, userId, subjectId) {
+  const row = db
+    .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
+    .get(subjectId, userId);
+  if (!row) return null;
+  const files = getSubjectFilesForUser(db, userId, subjectId);
+  return mapSubjectRow(row, files);
 }
 
 function mapChatRow(row) {
@@ -105,14 +183,19 @@ export function getUserBootstrapData(userId) {
   const db = getDb();
 
   const profileRow = db
-    .prepare("SELECT name, dob, is_student, kind, institution FROM profiles WHERE user_id = ?")
+    .prepare(
+      "SELECT name, dob, is_student, kind, institution, degree, course, klass, board FROM profiles WHERE user_id = ?",
+    )
     .get(userId);
   const mappedProfile = mapProfileRow(profileRow);
 
+  const subjectFilesMap = getSubjectFilesMap(db, userId);
   const subjectRows = db
     .prepare("SELECT * FROM subjects WHERE user_id = ? ORDER BY created_at DESC")
     .all(userId);
-  const subjects = subjectRows.map(mapSubjectRow);
+  const subjects = subjectRows.map((row) =>
+    mapSubjectRow(row, subjectFilesMap.get(row.id) ?? []),
+  );
 
   const completedRows = db
     .prepare("SELECT subject_id, topic_id FROM completed_topics WHERE user_id = ?")
@@ -150,7 +233,8 @@ export function getUserBootstrapData(userId) {
 
   return {
     profile: mappedProfile ?? DEFAULT_PROFILE,
-    profileCompleted: Boolean(mappedProfile),
+    profileSaved: Boolean(mappedProfile),
+    profileCompleted: isProfileComplete(profileRow),
     subjects,
     completed,
     quizAttempts,
@@ -176,12 +260,15 @@ export function createDataRouter() {
   router.get("/profile", (req, res) => {
     const db = getDb();
     const row = db
-      .prepare("SELECT name, dob, is_student, kind, institution FROM profiles WHERE user_id = ?")
+      .prepare(
+        "SELECT name, dob, is_student, kind, institution, degree, course, klass, board FROM profiles WHERE user_id = ?",
+      )
       .get(req.user.id);
     const profile = mapProfileRow(row);
     return res.json({
       profile: profile ?? DEFAULT_PROFILE,
-      profileCompleted: Boolean(profile),
+      profileSaved: Boolean(profile),
+      profileCompleted: isProfileComplete(row),
     });
   });
 
@@ -191,23 +278,46 @@ export function createDataRouter() {
       return res.status(400).json({ error: formatZodError(parsed.error) });
     }
 
-    const { name, dob, isStudent, kind, institution } = parsed.data;
+    const { name, dob, isStudent, kind, institution, degree, course, klass, board } = parsed.data;
     const savedKind = isStudent ? kind : "college";
     const savedInstitution = isStudent ? institution : "";
+    const savedDegree = isStudent && savedKind === "college" ? degree : "";
+    const savedCourse = isStudent && savedKind === "college" ? course : "";
+    const savedKlass = isStudent && savedKind === "school" ? klass : "";
+    const savedBoard = isStudent && savedKind === "school" ? board : "";
     const now = new Date().toISOString();
 
     const db = getDb();
     db.prepare(
-      `INSERT INTO profiles (user_id, name, dob, is_student, kind, institution, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO profiles (
+         user_id, name, dob, is_student, kind, institution,
+         degree, course, klass, board, updated_at
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET
          name = excluded.name,
          dob = excluded.dob,
          is_student = excluded.is_student,
          kind = excluded.kind,
          institution = excluded.institution,
+         degree = excluded.degree,
+         course = excluded.course,
+         klass = excluded.klass,
+         board = excluded.board,
          updated_at = excluded.updated_at`,
-    ).run(req.user.id, name, dob, isStudent ? 1 : 0, savedKind, savedInstitution, now);
+    ).run(
+      req.user.id,
+      name,
+      dob,
+      isStudent ? 1 : 0,
+      savedKind,
+      savedInstitution,
+      savedDegree,
+      savedCourse,
+      savedKlass,
+      savedBoard,
+      now,
+    );
 
     return res.json({
       profile: {
@@ -216,7 +326,12 @@ export function createDataRouter() {
         isStudent,
         kind: savedKind,
         institution: savedInstitution,
+        degree: savedDegree,
+        course: savedCourse,
+        klass: savedKlass,
+        board: savedBoard,
       },
+      profileSaved: true,
       profileCompleted: true,
     });
   });
@@ -224,21 +339,66 @@ export function createDataRouter() {
   // Subjects
   router.get("/subjects", (req, res) => {
     const db = getDb();
+    const subjectFilesMap = getSubjectFilesMap(db, req.user.id);
     const rows = db
       .prepare("SELECT * FROM subjects WHERE user_id = ? ORDER BY created_at DESC")
       .all(req.user.id);
-    return res.json({ subjects: rows.map(mapSubjectRow) });
+    return res.json({
+      subjects: rows.map((row) => mapSubjectRow(row, subjectFilesMap.get(row.id) ?? [])),
+    });
   });
 
   router.get("/subjects/:id", (req, res) => {
     const db = getDb();
-    const row = db
-      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
-      .get(req.params.id, req.user.id);
-    if (!row) {
+    const subject = getSubjectWithFiles(db, req.user.id, req.params.id);
+    if (!subject) {
       return res.status(404).json({ error: "Subject not found." });
     }
-    return res.json({ subject: mapSubjectRow(row) });
+    return res.json({ subject });
+  });
+
+  // Subject uploaded files (syllabus, notes, textbook)
+  router.get("/subjects/:id/files", (req, res) => {
+    const db = getDb();
+    if (!ensureUserOwnsSubject(db, req.user.id, req.params.id)) {
+      return res.status(404).json({ error: "Subject not found." });
+    }
+    const files = getSubjectFilesForUser(db, req.user.id, req.params.id);
+    return res.json({ files });
+  });
+
+  router.delete("/subjects/:id/files/:fileId", (req, res) => {
+    const db = getDb();
+    const subjectRow = db
+      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
+      .get(req.params.id, req.user.id);
+    if (!subjectRow) {
+      return res.status(404).json({ error: "Subject not found." });
+    }
+
+    const fileRow = db
+      .prepare(
+        "SELECT id, category, file_name, is_legacy FROM subject_files WHERE id = ? AND subject_id = ? AND user_id = ?",
+      )
+      .get(req.params.fileId, req.params.id, req.user.id);
+    if (!fileRow) {
+      return res.status(404).json({ error: "File not found." });
+    }
+
+    db.prepare(
+      "DELETE FROM subject_files WHERE id = ? AND subject_id = ? AND user_id = ?",
+    ).run(req.params.fileId, req.params.id, req.user.id);
+
+    // If deleting a syllabus file on a subject that hasn't generated study material yet,
+    // clear file_name/syllabus_text so the slot cleanly shows as empty again.
+    if (fileRow.category === "syllabus" && !subjectRow.is_generated) {
+      db.prepare(
+        "UPDATE subjects SET file_name = NULL, syllabus_text = '', updated_at = ? WHERE id = ? AND user_id = ?",
+      ).run(new Date().toISOString(), req.params.id, req.user.id);
+    }
+
+    const subject = getSubjectWithFiles(db, req.user.id, req.params.id);
+    return res.json({ ok: true, id: req.params.fileId, subject });
   });
 
   router.post("/subjects", (req, res) => {
@@ -289,10 +449,8 @@ export function createDataRouter() {
       now,
     );
 
-    const created = db
-      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
-      .get(id, req.user.id);
-    return res.status(201).json({ subject: mapSubjectRow(created) });
+    const created = getSubjectWithFiles(db, req.user.id, id);
+    return res.status(201).json({ subject: created });
   });
 
   router.patch("/subjects/:id", (req, res) => {
@@ -360,10 +518,8 @@ export function createDataRouter() {
       ...values,
     );
 
-    const updated = db
-      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
-      .get(req.params.id, req.user.id);
-    return res.json({ subject: mapSubjectRow(updated) });
+    const updated = getSubjectWithFiles(db, req.user.id, req.params.id);
+    return res.json({ subject: updated });
   });
 
   router.delete("/subjects/:id", (req, res) => {

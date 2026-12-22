@@ -2,6 +2,74 @@ import { z } from "zod";
 
 export const PRIORITY_VALUES = ["High", "Medium", "Low"];
 
+export const DEGREES = ["BE", "BTech", "BSc", "BCom", "BCA", "MCA", "MBA", "Diploma"];
+
+export const COURSES_BY_DEGREE = {
+  BE: ["CSE", "ECE", "EEE", "Mechanical", "Civil", "IT", "AI and Data Science"],
+  BTech: [
+    "CSE",
+    "ECE",
+    "EEE",
+    "Mechanical",
+    "Civil",
+    "IT",
+    "AI and Data Science",
+    "Data Science",
+    "Cyber Security",
+  ],
+  BSc: [
+    "Computer Science",
+    "Mathematics",
+    "Physics",
+    "Chemistry",
+    "Biology",
+    "Data Science",
+    "Information Technology",
+  ],
+  BCom: [
+    "General",
+    "Accounting and Finance",
+    "Computer Applications",
+    "Banking and Insurance",
+    "Corporate Secretaryship",
+  ],
+  BCA: [
+    "Computer Applications",
+    "Data Science",
+    "Cloud Computing",
+    "Cyber Security",
+    "AI and Machine Learning",
+  ],
+  MCA: [
+    "Computer Applications",
+    "Data Science",
+    "Cloud Computing",
+    "AI and Machine Learning",
+    "Cyber Security",
+  ],
+  MBA: [
+    "Finance",
+    "Marketing",
+    "Human Resources",
+    "Operations",
+    "Business Analytics",
+    "Information Technology",
+  ],
+  Diploma: [
+    "Computer Engineering",
+    "Electronics and Communication",
+    "Electrical and Electronics",
+    "Mechanical Engineering",
+    "Civil Engineering",
+    "Information Technology",
+  ],
+};
+
+export const CLASSES = ["Class 8", "Class 9", "Class 10", "Class 11", "Class 12"];
+export const BOARDS = ["CBSE", "ICSE", "State Board"];
+
+export const FILE_CATEGORIES = ["syllabus", "notes", "textbook"];
+
 const cleanText = (max) =>
   z
     .string()
@@ -45,23 +113,77 @@ export const loginSchema = z.object({
     .max(128, "Password is too long."),
 });
 
-export const profileSchema = z.object({
-  name: z
-    .string({ error: "Please enter your name." })
-    .trim()
-    .min(1, "Please enter your name.")
-    .max(120, "Name must be at most 120 characters."),
-  dob: z
-    .string()
-    .trim()
-    .refine((val) => val === "" || /^\d{4}-\d{2}-\d{2}$/.test(val), {
-      message: "Date of birth must be a valid date (YYYY-MM-DD).",
-    })
-    .optional()
-    .default(""),
-  isStudent: z.boolean({ error: "Please tell us whether you are a student." }),
-  kind: z.enum(["school", "college"]).optional().default("college"),
-  institution: cleanText(160).optional().default(""),
+export const profileSchema = z
+  .object({
+    name: z
+      .string({ error: "Please enter your name." })
+      .trim()
+      .min(1, "Please enter your name.")
+      .max(120, "Name must be at most 120 characters."),
+    dob: z
+      .string()
+      .trim()
+      .refine((val) => val === "" || /^\d{4}-\d{2}-\d{2}$/.test(val), {
+        message: "Date of birth must be a valid date (YYYY-MM-DD).",
+      })
+      .optional()
+      .default(""),
+    isStudent: z.boolean({ error: "Please tell us whether you are a student." }),
+    kind: z.enum(["school", "college"]).optional().default("college"),
+    institution: cleanText(160).optional().default(""),
+    degree: cleanText(100).optional().default(""),
+    course: cleanText(100).optional().default(""),
+    klass: cleanText(100).optional().default(""),
+    board: cleanText(100).optional().default(""),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.isStudent) return;
+
+    if (data.kind === "college") {
+      if (!data.degree) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["degree"],
+          message: "Please select your Degree.",
+        });
+        return;
+      }
+      const allowedCourses = COURSES_BY_DEGREE[data.degree];
+      if (!allowedCourses) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["degree"],
+          message: "Please select a valid Degree.",
+        });
+        return;
+      }
+      if (!data.course || !allowedCourses.includes(data.course)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["course"],
+          message: `Please select a valid Course for ${data.degree}.`,
+        });
+      }
+    } else if (data.kind === "school") {
+      if (!data.klass || !CLASSES.includes(data.klass)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["klass"],
+          message: "Please select your Class.",
+        });
+      }
+      if (!data.board || !BOARDS.includes(data.board)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["board"],
+          message: "Please select your Board.",
+        });
+      }
+    }
+  });
+
+export const fileCategorySchema = z.enum(FILE_CATEGORIES, {
+  error: "File category must be syllabus, notes, or textbook.",
 });
 
 export const topicInputSchema = z.object({

@@ -67,6 +67,10 @@ function initSchema(db) {
       is_student INTEGER NOT NULL DEFAULT 1,
       kind TEXT NOT NULL DEFAULT 'college' CHECK (kind IN ('school', 'college')),
       institution TEXT NOT NULL DEFAULT '',
+      degree TEXT NOT NULL DEFAULT '',
+      course TEXT NOT NULL DEFAULT '',
+      klass TEXT NOT NULL DEFAULT '',
+      board TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
@@ -156,7 +160,43 @@ function initSchema(db) {
 
     CREATE INDEX IF NOT EXISTS idx_papers_user_created
       ON papers(user_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS subject_files (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      subject_id TEXT NOT NULL,
+      category TEXT NOT NULL CHECK (category IN ('syllabus', 'notes', 'textbook')),
+      file_name TEXT NOT NULL,
+      extracted_text TEXT NOT NULL DEFAULT '',
+      page_count INTEGER NOT NULL DEFAULT 1,
+      char_count INTEGER NOT NULL DEFAULT 0,
+      size INTEGER NOT NULL DEFAULT 0,
+      is_legacy INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_subject_files_user_subject
+      ON subject_files(user_id, subject_id, created_at ASC);
   `);
+
+  // Additive migrations for existing databases (never delete or overwrite saved data)
+  ensureColumn(db, "profiles", "degree", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "profiles", "course", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "profiles", "klass", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "profiles", "board", "TEXT NOT NULL DEFAULT ''");
+}
+
+const ALLOWED_MIGRATION_TABLES = new Set(["profiles", "subjects", "subject_files"]);
+
+function ensureColumn(db, tableName, columnName, definition) {
+  if (!ALLOWED_MIGRATION_TABLES.has(tableName)) {
+    throw new Error(`Disallowed migration table: ${tableName}`);
+  }
+  const cols = db.prepare(`PRAGMA table_info(${tableName})`).all();
+  if (cols.some((col) => col.name === columnName)) return;
+  db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition};`);
 }
 
 export function safeJsonParse(raw, fallback) {

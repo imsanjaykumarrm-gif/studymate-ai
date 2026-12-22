@@ -17,7 +17,9 @@ import {
   deleteChatApi,
   deletePaperApi,
   deleteSubjectApi,
+  deleteSubjectFileApi,
   errorMessage,
+  generateSubjectMaterialApi,
   getBootstrap,
   loginUser,
   logoutUser,
@@ -27,6 +29,7 @@ import {
   signupUser,
   toggleCompletedApi,
   updateSubjectApi,
+  uploadSubjectFileApi,
   type AuthUser,
 } from "@/lib/api";
 import type {
@@ -34,6 +37,8 @@ import type {
   QuizTopicResult,
   StudentKind,
   Subject,
+  SubjectFile,
+  SubjectFileCategory,
   UploadedPaper,
 } from "@/lib/study-data";
 
@@ -43,6 +48,10 @@ export type Profile = {
   isStudent: boolean;
   kind: StudentKind;
   institution: string;
+  degree: string;
+  course: string;
+  klass: string;
+  board: string;
 };
 
 export type ChatMessage = { role: "user" | "ai"; text: string };
@@ -54,6 +63,7 @@ type StudyState = {
   authChecked: boolean;
   authLoading: boolean;
   user: AuthUser | null;
+  profileSaved: boolean;
   profileCompleted: boolean;
   login: (email: string, password: string) => Promise<{ profileCompleted: boolean }>;
   signup: (email: string, password: string) => Promise<{ profileCompleted: boolean }>;
@@ -68,6 +78,13 @@ type StudyState = {
   addSubject: (subject: Omit<Subject, "id"> & { id?: string }) => Promise<Subject>;
   updateSubject: (id: string, patch: Partial<Subject>) => Promise<void>;
   deleteSubject: (id: string) => Promise<void>;
+  uploadSubjectFile: (
+    subjectId: string,
+    category: SubjectFileCategory,
+    file: File,
+  ) => Promise<{ file: SubjectFile; subject: Subject }>;
+  deleteSubjectFile: (subjectId: string, fileId: string) => Promise<Subject>;
+  generateSubjectMaterial: (subjectId: string) => Promise<Subject>;
 
   completed: Record<string, string[]>;
   toggleCompleted: (subjectId: string, topicId: string) => Promise<void>;
@@ -109,6 +126,10 @@ const DEFAULT_PROFILE: Profile = {
   isStudent: true,
   kind: "college",
   institution: "",
+  degree: "",
+  course: "",
+  klass: "",
+  board: "",
 };
 
 const THEME_KEY = "ssm-theme";
@@ -118,6 +139,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
   const [authChecked, setAuthChecked] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [profileSaved, setProfileSaved] = useState(false);
   const [profileCompleted, setProfileCompleted] = useState(false);
 
   const [profile, setProfile] = useState<Profile>(DEFAULT_PROFILE);
@@ -132,6 +154,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
 
   const clearUserState = useCallback(() => {
     setUser(null);
+    setProfileSaved(false);
     setProfileCompleted(false);
     setProfile(DEFAULT_PROFILE);
     setSubjects([]);
@@ -145,7 +168,8 @@ export function StudyProvider({ children }: { children: ReactNode }) {
 
   const applyBootstrap = useCallback((data: Awaited<ReturnType<typeof getBootstrap>>) => {
     setUser(data.user);
-    setProfile(data.profile ?? DEFAULT_PROFILE);
+    setProfile({ ...DEFAULT_PROFILE, ...(data.profile ?? {}) });
+    setProfileSaved(Boolean(data.profileSaved ?? data.profileCompleted));
     setProfileCompleted(Boolean(data.profileCompleted));
     setSubjects(Array.isArray(data.subjects) ? data.subjects : []);
     setCurrentId((prev) => {
@@ -268,7 +292,8 @@ export function StudyProvider({ children }: { children: ReactNode }) {
 
   const saveProfile = useCallback(async (next: Profile) => {
     const res = await saveProfileApi(next);
-    setProfile(res.profile);
+    setProfile({ ...DEFAULT_PROFILE, ...res.profile });
+    setProfileSaved(true);
     setProfileCompleted(res.profileCompleted);
   }, []);
 
@@ -321,6 +346,34 @@ export function StudyProvider({ children }: { children: ReactNode }) {
     });
     setChats((prev) => prev.filter((chat) => chat.subjectId !== id));
     setPapers((prev) => prev.filter((paper) => paper.subjectId !== id));
+  }, []);
+
+  const uploadSubjectFile = useCallback(
+    async (subjectId: string, category: SubjectFileCategory, file: File) => {
+      const res = await uploadSubjectFileApi(subjectId, category, file);
+      setSubjects((prev) =>
+        prev.map((subject) => (subject.id === subjectId ? res.subject : subject)),
+      );
+      return res;
+    },
+    [],
+  );
+
+  const deleteSubjectFile = useCallback(async (subjectId: string, fileId: string) => {
+    const res = await deleteSubjectFileApi(subjectId, fileId);
+    setSubjects((prev) =>
+      prev.map((subject) => (subject.id === subjectId ? res.subject : subject)),
+    );
+    return res.subject;
+  }, []);
+
+  const generateSubjectMaterial = useCallback(async (subjectId: string) => {
+    const res = await generateSubjectMaterialApi(subjectId);
+    setSubjects((prev) =>
+      prev.map((subject) => (subject.id === subjectId ? res.subject : subject)),
+    );
+    setCurrentId(subjectId);
+    return res.subject;
   }, []);
 
   const toggleCompleted = useCallback(
@@ -419,6 +472,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       authChecked,
       authLoading,
       user,
+      profileSaved,
       profileCompleted,
       login,
       signup,
@@ -432,6 +486,9 @@ export function StudyProvider({ children }: { children: ReactNode }) {
       addSubject,
       updateSubject,
       deleteSubject,
+      uploadSubjectFile,
+      deleteSubjectFile,
+      generateSubjectMaterial,
       completed,
       toggleCompleted,
       quizAttempts,
@@ -451,6 +508,7 @@ export function StudyProvider({ children }: { children: ReactNode }) {
     authChecked,
     authLoading,
     user,
+    profileSaved,
     profileCompleted,
     login,
     signup,
@@ -463,6 +521,9 @@ export function StudyProvider({ children }: { children: ReactNode }) {
     addSubject,
     updateSubject,
     deleteSubject,
+    uploadSubjectFile,
+    deleteSubjectFile,
+    generateSubjectMaterial,
     completed,
     toggleCompleted,
     quizAttempts,

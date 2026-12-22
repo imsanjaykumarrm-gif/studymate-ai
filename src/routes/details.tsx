@@ -8,10 +8,23 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useStudy } from "@/context/study-context";
 import { errorMessage } from "@/lib/api";
 import { pageHead } from "@/lib/seo";
-import type { StudentKind } from "@/lib/study-data";
+import {
+  BOARDS,
+  CLASSES,
+  COURSES_BY_DEGREE,
+  DEGREES,
+  type StudentKind,
+} from "@/lib/study-data";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/details")({
@@ -51,14 +64,22 @@ function Choice({
 
 function DetailsPage() {
   const navigate = useNavigate();
-  const { authChecked, user, profile, profileCompleted, saveProfile, logout } = useStudy();
+  const { authChecked, user, profile, profileSaved, profileCompleted, saveProfile, logout } =
+    useStudy();
   const [name, setName] = useState("");
   const [dob, setDob] = useState("");
   const [isStudent, setIsStudent] = useState<boolean | null>(null);
   const [kind, setKind] = useState<StudentKind | null>(null);
   const [institution, setInstitution] = useState("");
+  const [degree, setDegree] = useState("");
+  const [course, setCourse] = useState("");
+  const [klass, setKlass] = useState("");
+  const [board, setBoard] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+
+  const needsAcademicUpdate = profileSaved && !profileCompleted;
+  const courseOptions = degree ? (COURSES_BY_DEGREE[degree] ?? []) : [];
 
   useEffect(() => {
     if (!authChecked) return;
@@ -68,13 +89,24 @@ function DetailsPage() {
   }, [authChecked, user, navigate]);
 
   useEffect(() => {
-    if (!profileCompleted) return;
+    if (!profileSaved && !profileCompleted) return;
     setName(profile.name === "Student" ? "" : profile.name);
     setDob(profile.dob);
     setIsStudent(profile.isStudent);
     setKind(profile.isStudent ? profile.kind : null);
     setInstitution(profile.institution);
-  }, [profileCompleted, profile]);
+    setDegree(profile.degree ?? "");
+    setCourse(profile.course ?? "");
+    setKlass(profile.klass ?? "");
+    setBoard(profile.board ?? "");
+  }, [profileSaved, profileCompleted, profile]);
+
+  const handleDegreeChange = (nextDegree: string) => {
+    setDegree(nextDegree);
+    const nextCourses = COURSES_BY_DEGREE[nextDegree] ?? [];
+    setCourse((prev) => (nextCourses.includes(prev) ? prev : ""));
+    setError("");
+  };
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -90,6 +122,26 @@ function DetailsPage() {
       setError("Please choose School or College.");
       return;
     }
+    if (isStudent && kind === "college") {
+      if (!degree) {
+        setError("Please select your Degree.");
+        return;
+      }
+      if (!course || !courseOptions.includes(course)) {
+        setError(`Please select your Course for ${degree}.`);
+        return;
+      }
+    }
+    if (isStudent && kind === "school") {
+      if (!klass) {
+        setError("Please select your Class.");
+        return;
+      }
+      if (!board) {
+        setError("Please select your Board.");
+        return;
+      }
+    }
 
     setError("");
     setSaving(true);
@@ -100,6 +152,10 @@ function DetailsPage() {
         isStudent,
         kind: isStudent && kind ? kind : "college",
         institution: isStudent ? institution.trim() : "",
+        degree: isStudent && kind === "college" ? degree : "",
+        course: isStudent && kind === "college" ? course : "",
+        klass: isStudent && kind === "school" ? klass : "",
+        board: isStudent && kind === "school" ? board : "",
       });
       void navigate({ to: "/dashboard" });
     } catch (err) {
@@ -139,11 +195,19 @@ function DetailsPage() {
       <div className="flex justify-center px-4 pb-12 pt-4">
         <Card className="w-full max-w-lg p-6 sm:p-8">
           <p className="text-xs font-semibold uppercase tracking-wide text-accent-foreground">
-            {profileCompleted ? "Profile Settings" : "Step 2 of 2"}
+            {profileCompleted
+              ? "Profile Settings"
+              : needsAcademicUpdate
+                ? "Quick Profile Update"
+                : "Step 2 of 2"}
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight">Personal details</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            This helps us set up the right subjects for you.
+            {needsAcademicUpdate
+              ? kind === "school"
+                ? "Please add your Class and Board once to continue to your dashboard."
+                : "Please select your Degree and Course once to continue to your dashboard."
+              : "This helps us set up the right subjects for you."}
           </p>
 
           <form onSubmit={(event) => void onSubmit(event)} className="mt-6 space-y-5">
@@ -222,19 +286,116 @@ function DetailsPage() {
             ) : null}
 
             {isStudent && kind ? (
-              <div className="space-y-2">
-                <Label htmlFor="institution">{institutionLabel}</Label>
-                <Input
-                  id="institution"
-                  placeholder={
-                    kind === "school"
-                      ? "e.g. Green Valley Public School"
-                      : "e.g. City Engineering College"
-                  }
-                  value={institution}
-                  disabled={saving}
-                  onChange={(event) => setInstitution(event.target.value)}
-                />
+              <div className="space-y-5">
+                <div className="space-y-2">
+                  <Label htmlFor="institution">{institutionLabel}</Label>
+                  <Input
+                    id="institution"
+                    placeholder={
+                      kind === "school"
+                        ? "e.g. Green Valley Public School"
+                        : "e.g. City Engineering College"
+                    }
+                    value={institution}
+                    disabled={saving}
+                    onChange={(event) => setInstitution(event.target.value)}
+                  />
+                </div>
+
+                {kind === "college" ? (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="degree">Degree</Label>
+                      <Select
+                        value={degree}
+                        onValueChange={handleDegreeChange}
+                        disabled={saving}
+                      >
+                        <SelectTrigger id="degree" aria-label="Degree">
+                          <SelectValue placeholder="Select degree" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {DEGREES.map((option) => (
+                            <SelectItem key={option} value={option}>
+                              {option}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="course">Course</Label>
+                      <Select
+                        value={course}
+                        onValueChange={(value) => {
+                          setCourse(value);
+                          setError("");
+                        }}
+                        disabled={saving || !degree}
+                      >
+                        <SelectTrigger id="course" aria-label="Course">
+                          <SelectValue
+                            placeholder={degree ? "Select course" : "Choose degree first"}
+                          />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {courseOptions.map((option) => (
+                            <SelectItem key={option} value={option}>
+                              {option}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="klass">Class</Label>
+                      <Select
+                        value={klass}
+                        onValueChange={(value) => {
+                          setKlass(value);
+                          setError("");
+                        }}
+                        disabled={saving}
+                      >
+                        <SelectTrigger id="klass" aria-label="Class">
+                          <SelectValue placeholder="Select class" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {CLASSES.map((option) => (
+                            <SelectItem key={option} value={option}>
+                              {option}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="board">Board</Label>
+                      <Select
+                        value={board}
+                        onValueChange={(value) => {
+                          setBoard(value);
+                          setError("");
+                        }}
+                        disabled={saving}
+                      >
+                        <SelectTrigger id="board" aria-label="Board">
+                          <SelectValue placeholder="Select board" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {BOARDS.map((option) => (
+                            <SelectItem key={option} value={option}>
+                              {option}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : null}
 

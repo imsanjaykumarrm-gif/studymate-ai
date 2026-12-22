@@ -25,7 +25,12 @@ import {
   mergeQuizResults,
   splitTextIntoChunks,
 } from "./chunking.js";
-import { createDataRouter } from "./data-routes.js";
+import {
+  createDataRouter,
+  getSubjectWithFiles,
+  isProfileComplete,
+  mapSubjectFileRow,
+} from "./data-routes.js";
 import { getDb, getDbPath } from "./db.js";
 import {
   AiServiceError,
@@ -45,8 +50,16 @@ import {
   sanitizeFileName,
 } from "./pdf.js";
 import {
+  MAX_NOTES_PER_SUBJECT,
+  NO_FILES_MESSAGE,
+  SHORT_CONTENT_MESSAGE,
+  combineSubjectSources,
+  isSingleFileTooShort,
+} from "./subject-files.js";
+import {
   analyzeSchema,
   chatSchema,
+  fileCategorySchema,
   flashcardsSchema,
   formatZodError,
   loginSchema,
@@ -249,7 +262,7 @@ export function createApp() {
     }
 
     const profileRow = db
-      .prepare("SELECT user_id FROM profiles WHERE user_id = ?")
+      .prepare("SELECT is_student, kind, degree, course, klass, board FROM profiles WHERE user_id = ?")
       .get(row.id);
 
     const user = { id: row.id, email: row.email };
@@ -258,7 +271,7 @@ export function createApp() {
 
     return res.json({
       user,
-      profileCompleted: Boolean(profileRow),
+      profileCompleted: isProfileComplete(profileRow),
     });
   });
 
@@ -274,12 +287,12 @@ export function createApp() {
   app.get("/api/auth/me", (req, res) => {
     const db = getDb();
     const profileRow = db
-      .prepare("SELECT user_id FROM profiles WHERE user_id = ?")
+      .prepare("SELECT is_student, kind, degree, course, klass, board FROM profiles WHERE user_id = ?")
       .get(req.user.id);
 
     return res.json({
       user: { id: req.user.id, email: req.user.email },
-      profileCompleted: Boolean(profileRow),
+      profileCompleted: isProfileComplete(profileRow),
       aiConfigured: isGeminiConfigured(),
       model: getGeminiModel(),
     });
@@ -325,20 +338,153 @@ export function createApp() {
     });
   });
 
-  app.post("/api/analyze", aiLimiter, async (req, res) => {
-    const parsed = analyzeSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: formatZodError(parsed.error) });
+  // Upload a PDF directly to a subject (syllabus, notes, or textbook)
+  app.post("/api/subjects/:id/files", upload.single("file"), async (req, res) => {
+    const categoryParsed = fileCategorySchema.safeParse(req.body?.category);
+    if (!categoryParsed.success) {
+      return res.status(400).json({ error: formatZodError(categoryParsed.error) });
+    }
+    const category = categoryParsed.data;
+
+    if (!req.file) {
+      return res.status(400).json({ error: "Please choose a PDF file to upload." });
+    }
+    if (!req.file.buffer || req.file.buffer.length === 0) {
+      return res.status(400).json({ error: "The uploaded file is empty." });
     }
 
-    const { syllabusText, subject, kind, course, degree, klass, board } = parsed.data;
+    const db = getDb();
+    const subjectRow = db
+      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
+      .get(req.params.id, req.user.id);
+    if (!subjectRow) {
+      return res.status(404).json({ error: "Subject not found." });
+    }
+
+    if (category === "notes") {
+      const existingNotes = db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM subject_files WHERE user_id = ? AND subject_id = ? AND category = 'notes'",
+        )
+        .get(req.user.id, req.params.id);
+      if ((existingNotes?.count ?? 0) >= MAX_NOTES_PER_SUBJECT) {
+        return res.status(400).json({
+          error: `You can upload up to ${MAX_NOTES_PER_SUBJECT} notes PDFs per subject.`,
+        });
+      }
+    }
+
+    const fileName = sanitizeFileName(req.file.originalname);
+    const extracted = await extractPdfText(req.file.buffer);
+    const now = new Date().toISOString();
+    const fileId = `file-${crypto.randomUUID()}`;
+
+    db.exec("BEGIN");
+    try {
+      // Preserve an existing subject's legacy syllabus inside subject_files before adding notes/textbook
+      // so future Generate runs combine all uploaded sources without losing or duplicating it.
+      if (category !== "syllabus" && String(subjectRow.syllabus_text ?? "").trim().length > 0) {
+        const hasSyllabusRow = db
+          .prepare(
+            "SELECT 1 FROM subject_files WHERE user_id = ? AND subject_id = ? AND category = 'syllabus'",
+          )
+          .get(req.user.id, req.params.id);
+        if (!hasSyllabusRow) {
+          const legacyText = String(subjectRow.syllabus_text).trim();
+          const legacyName = subjectRow.file_name || "Previously uploaded syllabus";
+          db.prepare(
+            `INSERT INTO subject_files (
+              id, user_id, subject_id, category, file_name, extracted_text,
+              page_count, char_count, size, is_legacy, created_at
+            ) VALUES (?, ?, ?, 'syllabus', ?, ?, 1, ?, 0, 1, ?)`,
+          ).run(
+            `file-${crypto.randomUUID()}`,
+            req.user.id,
+            req.params.id,
+            legacyName,
+            legacyText,
+            legacyText.length,
+            subjectRow.created_at || now,
+          );
+        }
+      }
+
+      if (category === "syllabus" || category === "textbook") {
+        db.prepare(
+          "DELETE FROM subject_files WHERE user_id = ? AND subject_id = ? AND category = ?",
+        ).run(req.user.id, req.params.id, category);
+      }
+
+      db.prepare(
+        `INSERT INTO subject_files (
+          id, user_id, subject_id, category, file_name, extracted_text,
+          page_count, char_count, size, is_legacy, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+      ).run(
+        fileId,
+        req.user.id,
+        req.params.id,
+        category,
+        fileName,
+        extracted.text,
+        extracted.pageCount,
+        extracted.charCount,
+        req.file.size,
+        now,
+      );
+
+      if (category === "syllabus") {
+        db.prepare("UPDATE subjects SET file_name = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
+          fileName,
+          now,
+          req.params.id,
+          req.user.id,
+        );
+      } else {
+        db.prepare("UPDATE subjects SET updated_at = ? WHERE id = ? AND user_id = ?").run(
+          now,
+          req.params.id,
+          req.user.id,
+        );
+      }
+
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+
+    const insertedRow = db
+      .prepare(
+        `SELECT id, subject_id, category, file_name, page_count, char_count, size, is_legacy, created_at
+         FROM subject_files
+         WHERE id = ? AND user_id = ?`,
+      )
+      .get(fileId, req.user.id);
+    const subject = getSubjectWithFiles(db, req.user.id, req.params.id);
+
+    return res.status(201).json({
+      file: mapSubjectFileRow(insertedRow),
+      subject,
+    });
+  });
+
+  async function runSyllabusAnalysis({
+    syllabusText,
+    subject,
+    kind,
+    course,
+    degree,
+    klass,
+    board,
+  }) {
     const levelLabel = buildContextLabel({ kind, course, degree, klass, board });
     const chunks = splitTextIntoChunks(syllabusText, DEFAULT_CHUNK_SIZE);
     const isMultiChunk = chunks.length > 1;
 
-    const systemInstruction = `You are an expert academic tutor and exam strategist helping students prepare from their real syllabus.
+    const systemInstruction = `You are an expert academic tutor and exam strategist helping students prepare from their real study material (syllabus, lecture notes, and/or textbook).
 Return ONLY valid JSON matching the exact requested structure. Do not include markdown fences or extra text.
-Base every topic, study guide item, and expected exam question strictly on the provided syllabus text. Never invent unrelated chapters.`;
+Base every topic, study guide item, and expected exam question strictly on the provided material. Never invent unrelated chapters.`;
 
     const topicRange = isMultiChunk ? "4 to 6" : "6 to 12";
     const questionRange = isMultiChunk ? "3 to 5" : "8 to 12";
@@ -347,19 +493,19 @@ Base every topic, study guide item, and expected exam question strictly on the p
     let lastError = null;
 
     for (let i = 0; i < chunks.length; i += 1) {
-      const chunkLabel = isMultiChunk ? `\nSyllabus section: Part ${i + 1} of ${chunks.length}` : "";
-      const prompt = `Analyze the following syllabus${isMultiChunk ? " section" : ""} and produce structured study material.
+      const chunkLabel = isMultiChunk ? `\nMaterial section: Part ${i + 1} of ${chunks.length}` : "";
+      const prompt = `Analyze the following study material${isMultiChunk ? " section" : ""} and produce structured study material.
 
 Subject: ${subject}
 Academic context: ${levelLabel}${chunkLabel}
 
-SYLLABUS TEXT:
+STUDY MATERIAL TEXT:
 """
 ${chunks[i]}
 """
 
 Return a JSON object with exactly these three keys:
-1. "topics": an array of ${topicRange} important topics from this syllabus${isMultiChunk ? " section" : " (cover all major units)"}. Each item must have:
+1. "topics": an array of ${topicRange} important topics from this material${isMultiChunk ? " section" : " (cover all major units)"}. Each item must have:
    - "id": short unique slug string (e.g. "topic-1")
    - "title": concise topic name
    - "priority": exactly one of "High", "Medium", or "Low"
@@ -376,7 +522,7 @@ Return a JSON object with exactly these three keys:
    - "points": array of 3 to 5 key bullets
    - "estimatedTime": short estimate like "45 mins" or "1 hour"
    - "tips": 1 practical study or exam-writing tip
-3. "expectedQuestions": an array of ${questionRange} likely important exam questions directly grounded in this syllabus${isMultiChunk ? " section" : ""}. Each item must have:
+3. "expectedQuestions": an array of ${questionRange} likely important exam questions directly grounded in this material${isMultiChunk ? " section" : ""}. Each item must have:
    - "id": short unique string (e.g. "eq-1")
    - "question": the full exam question
    - "topicTitle": the related topic title
@@ -394,7 +540,9 @@ Return a JSON object with exactly these three keys:
             Boolean(
               data &&
                 Array.isArray(data.topics) &&
-                data.topics.some((item) => item && typeof item.title === "string" && item.title.trim()),
+                data.topics.some(
+                  (item) => item && typeof item.title === "string" && item.title.trim(),
+                ),
             ),
         });
         chunkResults.push(raw);
@@ -417,12 +565,130 @@ Return a JSON object with exactly these three keys:
 
     if (topics.length === 0) {
       throw new AiServiceError(
-        "Could not identify topics from the uploaded syllabus. Please make sure the PDF contains syllabus content.",
+        "Could not identify topics from the uploaded files. Please make sure your PDFs contain readable study content.",
         422,
       );
     }
 
-    return res.json({ topics, studyGuide, expectedQuestions });
+    return { topics, studyGuide, expectedQuestions };
+  }
+
+  // Generate study material from all files uploaded to a subject (syllabus, notes, textbook)
+  app.post("/api/subjects/:id/generate", aiLimiter, async (req, res) => {
+    const db = getDb();
+    const subjectRow = db
+      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
+      .get(req.params.id, req.user.id);
+    if (!subjectRow) {
+      return res.status(404).json({ error: "Subject not found." });
+    }
+
+    const fileRows = db
+      .prepare(
+        `SELECT category, file_name, extracted_text
+         FROM subject_files
+         WHERE user_id = ? AND subject_id = ?
+         ORDER BY created_at ASC`,
+      )
+      .all(req.user.id, req.params.id);
+
+    let sources = fileRows
+      .map((row) => ({
+        category: row.category,
+        fileName: row.file_name,
+        text: String(row.extracted_text ?? "").trim(),
+      }))
+      .filter((s) => s.text.length > 0);
+
+    // Backward compatibility: existing subjects with legacy syllabus_text and no subject_files rows
+    if (sources.length === 0 && String(subjectRow.syllabus_text ?? "").trim().length > 0) {
+      sources = [
+        {
+          category: "syllabus",
+          fileName: subjectRow.file_name || "Previously uploaded syllabus",
+          text: String(subjectRow.syllabus_text).trim(),
+        },
+      ];
+    }
+
+    if (sources.length === 0) {
+      return res.status(400).json({ error: NO_FILES_MESSAGE });
+    }
+
+    if (sources.length === 1 && isSingleFileTooShort(sources[0].text)) {
+      return res.status(422).json({
+        error: SHORT_CONTENT_MESSAGE,
+        code: "CONTENT_TOO_SHORT",
+      });
+    }
+
+    const { combinedText } = combineSubjectSources(sources);
+    if (combinedText.trim().length < 20) {
+      return res.status(422).json({
+        error: SHORT_CONTENT_MESSAGE,
+        code: "CONTENT_TOO_SHORT",
+      });
+    }
+
+    const profileRow = db
+      .prepare("SELECT kind, degree, course, klass, board FROM profiles WHERE user_id = ?")
+      .get(req.user.id);
+
+    const kind = subjectRow.kind || profileRow?.kind || "college";
+    const degree = subjectRow.degree || profileRow?.degree || "";
+    const course = subjectRow.course || profileRow?.course || "";
+    const klass = subjectRow.klass || profileRow?.klass || "";
+    const board = subjectRow.board || profileRow?.board || "";
+
+    const { topics, studyGuide, expectedQuestions } = await runSyllabusAnalysis({
+      syllabusText: combinedText,
+      subject: subjectRow.name,
+      kind,
+      course,
+      degree,
+      klass,
+      board,
+    });
+
+    const syllabusSource = sources.find((s) => s.category === "syllabus");
+    const nextFileName = syllabusSource?.fileName ?? subjectRow.file_name ?? null;
+    const now = new Date().toISOString();
+
+    db.prepare(
+      `UPDATE subjects
+       SET kind = ?, degree = ?, course = ?, klass = ?, board = ?,
+           file_name = ?, syllabus_text = ?,
+           topics_json = ?, study_guide_json = ?, expected_questions_json = ?,
+           is_generated = 1, updated_at = ?
+       WHERE id = ? AND user_id = ?`,
+    ).run(
+      kind,
+      degree,
+      course,
+      klass,
+      board,
+      nextFileName,
+      combinedText,
+      JSON.stringify(topics),
+      JSON.stringify(studyGuide),
+      JSON.stringify(expectedQuestions),
+      now,
+      req.params.id,
+      req.user.id,
+    );
+
+    const updatedSubject = getSubjectWithFiles(db, req.user.id, req.params.id);
+    return res.json({ subject: updatedSubject });
+  });
+
+  app.post("/api/analyze", aiLimiter, async (req, res) => {
+    const parsed = analyzeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: formatZodError(parsed.error) });
+    }
+
+    const result = await runSyllabusAnalysis(parsed.data);
+    return res.json(result);
   });
 
   app.post("/api/chat", aiLimiter, async (req, res) => {

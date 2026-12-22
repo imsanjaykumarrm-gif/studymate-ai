@@ -20,6 +20,7 @@ import { Route as StudyProgressRouteImport } from './routes/_study/progress'
 import { Route as StudyQuizRouteImport } from './routes/_study/quiz'
 import { Route as StudyStudyGuideRouteImport } from './routes/_study/study-guide'
 import { Route as StudyTopicsRouteImport } from './routes/_study/topics'
+import { Route as StudySubjectsSubjectIdRouteImport } from './routes/_study/subjects.$subjectId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -75,6 +76,11 @@ const StudyTopicsRoute = StudyTopicsRouteImport.update({
   path: '/topics',
   getParentRoute: () => StudyRoute,
 } as any)
+const StudySubjectsSubjectIdRoute = StudySubjectsSubjectIdRouteImport.update({
+  id: '/subjects/$subjectId',
+  path: '/subjects/$subjectId',
+  getParentRoute: () => StudyRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -87,6 +93,7 @@ export interface FileRoutesByFullPath {
   '/quiz': typeof StudyQuizRoute
   '/study-guide': typeof StudyStudyGuideRoute
   '/topics': typeof StudyTopicsRoute
+  '/subjects/$subjectId': typeof StudySubjectsSubjectIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -99,6 +106,7 @@ export interface FileRoutesByTo {
   '/quiz': typeof StudyQuizRoute
   '/study-guide': typeof StudyStudyGuideRoute
   '/topics': typeof StudyTopicsRoute
+  '/subjects/$subjectId': typeof StudySubjectsSubjectIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -113,6 +121,7 @@ export interface FileRoutesById {
   '/_study/quiz': typeof StudyQuizRoute
   '/_study/study-guide': typeof StudyStudyGuideRoute
   '/_study/topics': typeof StudyTopicsRoute
+  '/_study/subjects/$subjectId': typeof StudySubjectsSubjectIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -127,6 +136,7 @@ export interface FileRouteTypes {
     | '/quiz'
     | '/study-guide'
     | '/topics'
+    | '/subjects/$subjectId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -139,6 +149,7 @@ export interface FileRouteTypes {
     | '/quiz'
     | '/study-guide'
     | '/topics'
+    | '/subjects/$subjectId'
   id:
     | '__root__'
     | '/'
@@ -152,6 +163,7 @@ export interface FileRouteTypes {
     | '/_study/quiz'
     | '/_study/study-guide'
     | '/_study/topics'
+    | '/_study/subjects/$subjectId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -239,6 +251,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StudyTopicsRouteImport
       parentRoute: typeof StudyRoute
     }
+    '/_study/subjects/$subjectId': {
+      id: '/_study/subjects/$subjectId'
+      path: '/subjects/$subjectId'
+      fullPath: '/subjects/$subjectId'
+      preLoaderRoute: typeof StudySubjectsSubjectIdRouteImport
+      parentRoute: typeof StudyRoute
+    }
   }
 }
 
@@ -251,6 +270,7 @@ interface StudyRouteChildren {
   StudyQuizRoute: typeof StudyQuizRoute
   StudyStudyGuideRoute: typeof StudyStudyGuideRoute
   StudyTopicsRoute: typeof StudyTopicsRoute
+  StudySubjectsSubjectIdRoute: typeof StudySubjectsSubjectIdRoute
 }
 
 const StudyRouteChildren: StudyRouteChildren = {
@@ -262,6 +282,7 @@ const StudyRouteChildren: StudyRouteChildren = {
   StudyQuizRoute: StudyQuizRoute,
   StudyStudyGuideRoute: StudyStudyGuideRoute,
   StudyTopicsRoute: StudyTopicsRoute,
+  StudySubjectsSubjectIdRoute: StudySubjectsSubjectIdRoute,
 }
 
 const StudyRouteWithChildren = StudyRoute._addFileChildren(StudyRouteChildren)

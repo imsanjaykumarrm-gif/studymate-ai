@@ -81,6 +81,20 @@ export type QuizAttempt = {
   createdAt: string;
 };
 
+export type SubjectFileCategory = "syllabus" | "notes" | "textbook";
+
+export type SubjectFile = {
+  id: string;
+  subjectId: string;
+  category: SubjectFileCategory;
+  fileName: string;
+  pageCount: number;
+  charCount: number;
+  size: number;
+  isLegacy?: boolean;
+  createdAt?: string;
+};
+
 export type Subject = {
   id: string;
   name: string;
@@ -94,6 +108,8 @@ export type Subject = {
   fileName: string | null;
   syllabusId?: string;
   syllabusText?: string;
+  files?: SubjectFile[];
+  hasLegacySyllabus?: boolean;
   topics?: Topic[];
   studyGuide?: StudyGuideItem[];
   expectedQuestions?: ExpectedQuestion[];
@@ -102,8 +118,70 @@ export type Subject = {
   isGenerated?: boolean;
 };
 
-export const COURSES = ["CSE", "ECE", "EEE", "IT", "MECH", "CIVIL"];
-export const DEGREES = ["BE", "BTech", "BSc", "BCA"];
+export const DEGREES = ["BE", "BTech", "BSc", "BCom", "BCA", "MCA", "MBA", "Diploma"] as const;
+
+export const COURSES_BY_DEGREE: Record<string, string[]> = {
+  BE: ["CSE", "ECE", "EEE", "Mechanical", "Civil", "IT", "AI and Data Science"],
+  BTech: [
+    "CSE",
+    "ECE",
+    "EEE",
+    "Mechanical",
+    "Civil",
+    "IT",
+    "AI and Data Science",
+    "Data Science",
+    "Cyber Security",
+  ],
+  BSc: [
+    "Computer Science",
+    "Mathematics",
+    "Physics",
+    "Chemistry",
+    "Biology",
+    "Data Science",
+    "Information Technology",
+  ],
+  BCom: [
+    "General",
+    "Accounting and Finance",
+    "Computer Applications",
+    "Banking and Insurance",
+    "Corporate Secretaryship",
+  ],
+  BCA: [
+    "Computer Applications",
+    "Data Science",
+    "Cloud Computing",
+    "Cyber Security",
+    "AI and Machine Learning",
+  ],
+  MCA: [
+    "Computer Applications",
+    "Data Science",
+    "Cloud Computing",
+    "AI and Machine Learning",
+    "Cyber Security",
+  ],
+  MBA: [
+    "Finance",
+    "Marketing",
+    "Human Resources",
+    "Operations",
+    "Business Analytics",
+    "Information Technology",
+  ],
+  Diploma: [
+    "Computer Engineering",
+    "Electronics and Communication",
+    "Electrical and Electronics",
+    "Mechanical Engineering",
+    "Civil Engineering",
+    "Information Technology",
+  ],
+};
+
+export const COURSES = COURSES_BY_DEGREE.BE;
 export const CLASSES = ["Class 8", "Class 9", "Class 10", "Class 11", "Class 12"];
 export const BOARDS = ["CBSE", "ICSE", "State Board"];
 
