@@ -149,9 +149,9 @@ function DashboardPage() {
           <div>
             <p className="font-semibold">Gemini API key not configured yet</p>
             <p className="mt-0.5 text-muted-foreground">
-              Copy <code>.env.example</code> to <code>.env</code>, add your{" "}
-              <code>GEMINI_API_KEY</code>, and restart <code>npm run dev</code> to enable AI
-              analysis, chat, quizzes, and flashcards. PDF upload still works right now.
+              Add your <code>GEMINI_API_KEY</code> environment variable (in <code>.env</code> locally
+              or in your hosting dashboard) and restart the server to enable AI analysis, chat,
+              quizzes, and flashcards. PDF upload still works right now.
             </p>
           </div>
         </div>

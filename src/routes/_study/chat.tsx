@@ -25,7 +25,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useStudy, type ChatMessage } from "@/context/study-context";
-import { errorMessage, sendChatMessage, type ChatProvider } from "@/lib/api";
+import { errorMessage, getChatProviders, sendChatMessage, type ChatProvider } from "@/lib/api";
 import { pageHead } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 
@@ -69,7 +69,8 @@ function readSavedChatProvider(): ChatProvider {
   if (typeof window === "undefined") return "gemini";
   try {
     const saved = window.localStorage.getItem(CHAT_PROVIDER_KEY);
-    return isChatProvider(saved) ? saved : "gemini";
+    if (saved === "gemini" || saved === "groq") return saved;
+    return "gemini";
   } catch {
     return "gemini";
   }
@@ -94,11 +95,45 @@ function ChatPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [provider, setProvider] = useState<ChatProvider>(() => readSavedChatProvider());
+  const [ollamaAvailable, setOllamaAvailable] = useState(false);
   const [activeRequestProvider, setActiveRequestProvider] = useState<ChatProvider | null>(null);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const handledAsk = useRef<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const copyTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getChatProviders()
+      .then((status) => {
+        if (!active) return;
+        const available = Boolean(status.ollamaAvailable);
+        setOllamaAvailable(available);
+        if (available) {
+          try {
+            if (window.localStorage.getItem(CHAT_PROVIDER_KEY) === "ollama") {
+              setProvider("ollama");
+            }
+          } catch {
+            // Ignore storage access errors
+          }
+        } else {
+          setProvider((current) => (current === "ollama" ? "gemini" : current));
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setOllamaAvailable(false);
+        setProvider((current) => (current === "ollama" ? "gemini" : current));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const availableProviderOptions = ollamaAvailable
+    ? CHAT_PROVIDER_OPTIONS
+    : CHAT_PROVIDER_OPTIONS.filter((opt) => opt.value !== "ollama");
 
   useEffect(() => {
     return () => {
@@ -317,7 +352,7 @@ function ChatPage() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {CHAT_PROVIDER_OPTIONS.map((opt) => (
+                  {availableProviderOptions.map((opt) => (
                     <SelectItem key={opt.value} value={opt.value} className="text-xs">
                       {opt.label}
                     </SelectItem>

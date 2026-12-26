@@ -5,7 +5,7 @@ A full-stack web application for school and college students that turns uploaded
 ## Tech Stack
 
 - **Frontend:** React 19, Vite, TanStack Start/Router, TypeScript, Tailwind CSS v4, shadcn/ui, Recharts
-- **Backend:** Node.js, Express (`server/`), SQLite (`node:sqlite`), `bcryptjs`, `jsonwebtoken`, `cookie-parser`, `express-rate-limit`, Multer, `pdf-parse`, Zod, `@google/genai`
+- **Backend:** Node.js, Express (`server/`), SQLite (`node:sqlite` locally) or **Turso** (`@libsql/client` in production), `bcryptjs`, `jsonwebtoken`, `cookie-parser`, `express-rate-limit`, Multer, `pdf-parse`, Zod, `@google/genai`
 
 ## Prerequisites (Windows)
 
@@ -61,8 +61,12 @@ JWT_SECRET=your_generated_random_secret_here
 - **`GROQ_API_KEY`** *(optional, for AI Chat only)*: API key from [Groq Console](https://console.groq.com/keys) to enable **Groq (fast)** in AI Chat.
 - **`GROQ_MODEL`** *(optional, for AI Chat only)*: Groq model name (defaults to `llama-3.1-8b-instant`).
 - **`OLLAMA_MODEL`** *(optional, for AI Chat only)*: Local model name pulled in Ollama on this computer at `http://localhost:11434` (defaults to `llama3.2`).
-- **`PORT`** *(optional)*: Backend server port. Defaults to `3001` (matching the Vite `/api` proxy).
+- **`PORT`** *(optional)*: Backend server port. Defaults to `3001` (matching the Vite `/api` proxy). Render sets this automatically in production.
 - **`JWT_SECRET`** *(required for persistent sessions)*: Strong random string used to sign JWT login cookies. In production it is required; in local development if left blank, a temporary secret is generated per restart and sessions reset when the server restarts.
+- **`TURSO_DATABASE_URL`** and **`TURSO_AUTH_TOKEN`** *(optional locally, required for persistent free cloud hosting)*: When **both** are set, the backend connects to Turso instead of the local SQLite file (`data/studymate.db`) and creates all tables automatically. If either is missing, local SQLite is used.
+- **`OLLAMA_URL`** *(optional, for local AI Chat only)*: Custom base URL for Ollama (defaults to `http://localhost:11434`). Ollama only appears in the AI Chat dropdown when it is reachable (and stays hidden automatically on Render unless `OLLAMA_URL` is set).
+- **`NODE_ENV`** *(optional locally, set to `production` on Render)*: Enables `Secure` cookies, proxy-aware rate limiting (`trust proxy = 1`), and binds to `0.0.0.0`.
+- **`TRUST_PROXY`** *(optional)*: Number of trusted reverse-proxy hops for rate limiting (defaults to `1` in production, `false` in development).
 
 ### 4. Start the app (Frontend + Backend together)
 
@@ -100,7 +104,9 @@ Requests from the frontend to `/api/*` are automatically proxied to the Express 
 
 ## Database
 
-SQLite is stored locally at `data/studymate.db` using Node's built-in `node:sqlite` module (`WAL` mode + foreign keys enabled). The `data/` folder and `*.db*` files are excluded from Git via `.gitignore`.
+- **Local development (default):** SQLite is stored locally at `data/studymate.db` using Node's built-in `node:sqlite` module (`WAL` mode + foreign keys enabled). The `data/` folder and `*.db*` files are excluded from Git via `.gitignore`. You can override the file path with `DATABASE_PATH`.
+- **Cloud hosting (Turso / libSQL):** When both `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` are set, the backend automatically uses **Turso** via `@libsql/client` over HTTPS/libSQL — nothing that must survive a restart is written to local disk.
+- Tables and additive column migrations are created automatically on startup in both modes.
 
 Stored tables (all scoped by `user_id`):
 - `users` — email and bcrypt password hash
@@ -126,6 +132,7 @@ Stored tables (all scoped by `user_id`):
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/auth/me` | Current user, `profileCompleted`, and AI config status |
+| `GET` | `/api/chat/providers` | Available AI chat provider IDs and availability booleans (`ollamaAvailable` is `true` only when reachable) |
 | `GET` | `/api/bootstrap` | Load all saved data for the authenticated user |
 | `GET` / `PUT` | `/api/profile` | Read or save profile details |
 | `GET` / `POST` | `/api/subjects` | List or create saved subjects |
@@ -158,23 +165,107 @@ Stored tables (all scoped by `user_id`):
 - **AI Chat provider options:** Study material, quiz, and flashcard generation always use Gemini. In AI Chat, you can switch between **Gemini** (default), **Groq (fast)** (calls `https://api.groq.com/openai/v1/chat/completions` server-side with the most relevant syllabus excerpts and recent messages budgeted to ~4,000 input tokens and capped reply length), and **Ollama (on this computer)** (calls `http://localhost:11434/api/chat` server-side with `num_ctx: 8192` and trimmed syllabus context). All three follow the same syllabus and academic-only rules, remember your selected AI, and show friendly messages suggesting another AI if one is not configured, not running, or at its limit.
 - **Friendly errors & progress messages:** Raw technical errors are never shown to students. If retries and fallback all fail, the app shows `"The AI is busy right now. Please try again in a minute."`. While generating on the Dashboard, students see step-by-step progress messages (starting with `"Reading your syllabus..."`).
 
+## Free Cloud Hosting: Render + Turso
+
+The app runs as **one free Render Web Service** (Express serves both `/api/*` and the built React frontend from `dist/client`) connected to a **free Turso database** (so all user accounts, subjects, uploaded PDF text, study guides, quizzes, flashcards, chats, and papers survive restarts and redeploys).
+
+### Step 1 — Create a free Turso database
+
+You can use either the **Turso Dashboard** or the **Turso CLI**:
+
+**Option A: Turso Dashboard (no install required)**
+1. Sign up free at [turso.tech](https://turso.tech/) and open your dashboard.
+2. Click **Create Database**, name it (for example `studymate-ai`), and pick a region close to your Render region.
+3. Open the database page and copy the **Database URL** (starts with `libsql://...`) — this is `TURSO_DATABASE_URL`.
+4. Click **Create Token** (Read & Write), and copy the token — this is `TURSO_AUTH_TOKEN`.
+
+**Option B: Turso CLI**
+```bash
+turso auth signup
+turso db create studymate-ai
+turso db show --url studymate-ai
+turso db tokens create studymate-ai
+```
+
+> You do **not** need to run SQL migrations manually — the server automatically creates all tables and indexes on first startup.
+
+### Step 2 — Generate a production `JWT_SECRET`
+
+Run this locally and copy the output (keep it secret):
+
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+```
+
+### Step 3 — Deploy on Render (Free Web Service)
+
+1. Push your repository to GitHub or GitLab (make sure `.env` and `data/` are **not** committed).
+2. Go to [dashboard.render.com](https://dashboard.render.com/) and click **New → Web Service**.
+3. Connect your repository and configure these exact settings:
+   - **Language / Runtime:** `Node`
+   - **Region:** Pick the region closest to your Turso database (lowest latency)
+   - **Branch:** Your default branch (e.g. `main`)
+   - **Node Version:** Set env var `NODE_VERSION` = `22` (minimum required: **Node.js 22.5+**, recommended **22 LTS**)
+   - **Build Command:** `npm install && npm run build`
+   - **Start Command:** `npm start`
+   - **Instance Type:** `Free` (512 MB RAM)
+   - **Health Check Path:** `/api/health`
+4. Add these **Environment Variables** in Render's **Environment** tab:
+
+   | Key | Value | Required |
+   | --- | --- | --- |
+   | `NODE_ENV` | `production` | Yes |
+   | `NODE_VERSION` | `22` | Yes |
+   | `JWT_SECRET` | Your 96-character random hex string from Step 2 | Yes |
+   | `TURSO_DATABASE_URL` | Your Turso `libsql://...` URL | Yes |
+   | `TURSO_AUTH_TOKEN` | Your Turso Read/Write auth token | Yes |
+   | `GEMINI_API_KEY` | Your Google AI Studio key | Yes (for AI features) |
+   | `GEMINI_MODEL` | *(leave unset for `gemini-2.5-flash`)* | Optional |
+   | `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash` | Optional |
+   | `GROQ_API_KEY` | Your Groq Console key | Optional (for Groq chat) |
+   | `GROQ_MODEL` | *(leave unset for `llama-3.1-8b-instant`)* | Optional |
+   | `TRUST_PROXY` | `1` *(default in production)* | Optional |
+
+   Do **not** set `PORT` (Render injects it automatically). Do **not** set `OLLAMA_URL` on Render — Ollama is automatically hidden from the AI Chat dropdown when unavailable.
+5. Click **Create Web Service**. Once the deploy finishes, open your `https://<your-service>.onrender.com` URL.
+
+### Free-tier notes
+
+- **512 MB RAM fit:** `npm run build` outputs a lightweight static SPA (`dist/client/`), and `npm start` runs Express with `node --max-old-space-size=384 server/index.js` (no Vite dev server or SSR bundle in production).
+- **Spin-down on idle:** Render free web services sleep after ~15 minutes of inactivity; the first request after sleep takes ~30–60 seconds to wake up. All data stays safe in Turso.
+- **No disk persistence needed:** Uploaded PDFs are parsed in memory and extracted text plus all user data are stored directly in Turso.
+
+### Test production mode locally
+
+Build the frontend and start the single Express server in production mode:
+
+```powershell
+npm.cmd run build
+$env:NODE_ENV="production"
+$env:JWT_SECRET="replace-with-a-random-local-test-secret"
+npm.cmd start
+```
+
+Open `http://localhost:3001` (or set `PORT` to test another port). Express serves both the built app and `/api/*` from one process.
+
 ## Available Scripts
 
 - `npm.cmd run dev` — start both frontend and backend together
 - `npm.cmd run dev:frontend` — start only the Vite frontend
 - `npm.cmd run dev:backend` — start only the Express backend with `--watch`
+- `npm.cmd run build` — build the production frontend into `dist/client/`
+- `npm.cmd start` — start the production Express server (serves `dist/client/` + `/api/*` on `PORT` with `--max-old-space-size=384`)
 - `npm.cmd run start:backend` — start the Express backend without watch mode
-- `npm.cmd run build` — create a production build of the frontend
 - `npm.cmd test` — run unit tests with Vitest
 
 ## Security Notes
 
 - Passwords are hashed with **bcrypt** (12 rounds) — plain passwords are never stored or logged.
 - Auth tokens are signed **HS256 JWTs** stored in `httpOnly`, `SameSite=Lax` cookies (`Secure` in production).
-- `JWT_SECRET`, `GEMINI_API_KEY`, and `GROQ_API_KEY` are read only on the backend from environment variables and are never sent to the browser or logged.
+- `JWT_SECRET`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `TURSO_DATABASE_URL`, and `TURSO_AUTH_TOKEN` are read only on the backend from environment variables and are never sent to the browser or logged.
 - All `/api` routes except sign-up, login, logout, and basic health check require authentication.
 - Every database query is strictly scoped to the authenticated user's ID so users can never view or modify another user's data.
-- Login/sign-up endpoints and AI endpoints are rate-limited (`express-rate-limit`).
+- Login/sign-up endpoints and AI endpoints are rate-limited (`express-rate-limit`), with `trust proxy = 1` in production so limits apply per real client IP behind Render's proxy.
 - All request bodies are validated with Zod schemas and size-limited; responses include `Cache-Control: no-store`.
 - Uploads are restricted to PDF files under 10 MB and verified by extension, MIME type, and `%PDF-` header bytes.
 - `.env`, `data/`, and `*.db*` files are excluded from Git via `.gitignore`.

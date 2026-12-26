@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 
-import { getDb } from "./db.js";
+import { getDb, sanitizeDbSecrets } from "./db.js";
 
 export const AUTH_COOKIE_NAME = "ssm_session";
 const TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -10,6 +10,12 @@ const BCRYPT_ROUNDS = 12;
 
 let ephemeralSecret = null;
 let warnedMissingSecret = false;
+
+export function assertAuthConfigForProduction() {
+  if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET?.trim()) {
+    throw new Error("JWT_SECRET environment variable must be set in production.");
+  }
+}
 
 function getJwtSecret() {
   const configured = process.env.JWT_SECRET?.trim();
@@ -79,7 +85,7 @@ export function clearAuthCookie(res) {
   res.clearCookie(AUTH_COOKIE_NAME, options);
 }
 
-export function getAuthenticatedUserFromRequest(req) {
+export async function getAuthenticatedUserFromRequest(req) {
   const token = req.cookies?.[AUTH_COOKIE_NAME];
   if (!token || typeof token !== "string") return null;
 
@@ -87,9 +93,7 @@ export function getAuthenticatedUserFromRequest(req) {
   if (!payload) return null;
 
   const db = getDb();
-  const user = db
-    .prepare("SELECT id, email, created_at FROM users WHERE id = ?")
-    .get(payload.sub);
+  const user = await db.get("SELECT id, email, created_at FROM users WHERE id = ?", payload.sub);
 
   if (!user) return null;
   return {
@@ -99,17 +103,21 @@ export function getAuthenticatedUserFromRequest(req) {
   };
 }
 
-export function requireAuth(req, res, next) {
-  const user = getAuthenticatedUserFromRequest(req);
-  if (!user) {
-    return res.status(401).json({ error: "Please log in to continue." });
+export async function requireAuth(req, res, next) {
+  try {
+    const user = await getAuthenticatedUserFromRequest(req);
+    if (!user) {
+      return res.status(401).json({ error: "Please log in to continue." });
+    }
+    req.user = user;
+    return next();
+  } catch (error) {
+    return next(error);
   }
-  req.user = user;
-  return next();
 }
 
 export function sanitizeSecretValues(text) {
-  let result = String(text ?? "Unknown error");
+  let result = sanitizeDbSecrets(text);
   const jwtSecret = process.env.JWT_SECRET?.trim();
   if (jwtSecret && jwtSecret.length >= 6) {
     result = result.split(jwtSecret).join("[REDACTED]");

@@ -13,6 +13,11 @@ export const DEFAULT_CHAT_PROVIDER = "gemini";
 
 export const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
 export const OLLAMA_API_URL = "http://localhost:11434/api/chat";
+export const OLLAMA_DEFAULT_BASE_URL = "http://localhost:11434";
+const OLLAMA_CHECK_TTL_MS = 30_000;
+const OLLAMA_CHECK_TIMEOUT_MS = 800;
+
+let ollamaStatusCache = { checkedAt: 0, available: false, baseUrl: "" };
 
 export const DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant";
 export const DEFAULT_OLLAMA_MODEL = "llama3.2";
@@ -118,8 +123,73 @@ export function getOllamaModel() {
   return process.env.OLLAMA_MODEL?.trim() || DEFAULT_OLLAMA_MODEL;
 }
 
+export function getOllamaBaseUrl() {
+  const configured = process.env.OLLAMA_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, "");
+  }
+  return OLLAMA_DEFAULT_BASE_URL;
+}
+
+export function getOllamaChatUrl() {
+  const configured = process.env.OLLAMA_URL?.trim();
+  if (configured) {
+    return `${configured.replace(/\/+$/, "")}/api/chat`;
+  }
+  return OLLAMA_API_URL;
+}
+
 export function isGroqConfigured() {
   return Boolean(process.env.GROQ_API_KEY?.trim());
+}
+
+/**
+ * Check whether Ollama is reachable right now (cached briefly so repeated requests stay fast).
+ * Returns false immediately on Render when OLLAMA_URL is not explicitly configured.
+ */
+export async function isOllamaAvailable({ force = false } = {}) {
+  const explicitUrl = process.env.OLLAMA_URL?.trim();
+  const isRender = process.env.RENDER === "true" || process.env.RENDER === "1";
+  if (isRender && !explicitUrl) {
+    return false;
+  }
+
+  const baseUrl = getOllamaBaseUrl();
+  const now = Date.now();
+  if (
+    !force &&
+    ollamaStatusCache.baseUrl === baseUrl &&
+    now - ollamaStatusCache.checkedAt < OLLAMA_CHECK_TTL_MS
+  ) {
+    return ollamaStatusCache.available;
+  }
+
+  let available = false;
+  try {
+    const response = await fetch(`${baseUrl}/api/tags`, {
+      method: "GET",
+      signal: AbortSignal.timeout(OLLAMA_CHECK_TIMEOUT_MS),
+    });
+    available = response.ok;
+  } catch {
+    available = false;
+  }
+
+  ollamaStatusCache = { checkedAt: now, available, baseUrl };
+  return available;
+}
+
+export async function getAvailableChatProviders() {
+  const geminiConfigured = isGeminiConfigured();
+  const groqConfigured = isGroqConfigured();
+  const ollamaAvailable = await isOllamaAvailable();
+  const providers = ollamaAvailable ? ["gemini", "groq", "ollama"] : ["gemini", "groq"];
+  return {
+    providers,
+    geminiConfigured,
+    groqConfigured,
+    ollamaAvailable,
+  };
 }
 
 /** Remove any accidental occurrences of Gemini or Groq API keys from text. */
@@ -687,7 +757,7 @@ async function callOllamaChat({ message, history, syllabusText, subject, levelLa
 
   let response;
   try {
-    response = await fetch(OLLAMA_API_URL, {
+    response = await fetch(getOllamaChatUrl(), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

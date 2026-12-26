@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import cookieParser from "cookie-parser";
@@ -9,6 +10,7 @@ import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import multer from "multer";
 
 import {
+  assertAuthConfigForProduction,
   clearAuthCookie,
   getAuthenticatedUserFromRequest,
   hashPassword,
@@ -36,8 +38,12 @@ import {
   mapSubjectFileRow,
   rebuildSubjectCombinedMaterial,
 } from "./data-routes.js";
-import { getDb, getDbPath, safeJsonParse } from "./db.js";
-import { generateChatReply, sanitizeAiSecrets } from "./chat-providers.js";
+import { getDb, getDbMode, getDbPath, initDb, safeJsonParse } from "./db.js";
+import {
+  generateChatReply,
+  getAvailableChatProviders,
+  sanitizeAiSecrets,
+} from "./chat-providers.js";
 import {
   AiServiceError,
   BUSY_ERROR_MESSAGE,
@@ -77,18 +83,34 @@ import {
 
 dotenv.config({ quiet: true });
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3001;
-const MAX_STORED_DOCS = 50;
+const DEFAULT_CLIENT_DIR = path.resolve(__dirname, "..", "dist", "client");
 
-// In-memory store for uploaded documents (scoped per user, capped to prevent unbounded growth)
-const uploadedDocs = new Map();
-
-function storeDocument(doc) {
-  if (uploadedDocs.size >= MAX_STORED_DOCS) {
-    const oldestKey = uploadedDocs.keys().next().value;
-    if (oldestKey) uploadedDocs.delete(oldestKey);
+function resolveTrustProxy() {
+  const raw = process.env.TRUST_PROXY?.trim();
+  if (raw !== undefined && raw !== "") {
+    if (raw === "false" || raw === "0") return false;
+    if (raw === "true") return 1;
+    const asNum = Number(raw);
+    if (Number.isInteger(asNum) && asNum >= 0) return asNum;
+    return raw;
   }
-  uploadedDocs.set(doc.id, doc);
+  return process.env.NODE_ENV === "production" ? 1 : false;
+}
+
+function getAllowedProductionOrigins() {
+  const origins = new Set();
+  for (const envKey of ["APP_URL", "RENDER_EXTERNAL_URL"]) {
+    const raw = process.env[envKey]?.trim();
+    if (!raw) continue;
+    try {
+      origins.add(new URL(raw).origin);
+    } catch {
+      // Ignore invalid URL env values
+    }
+  }
+  return origins;
 }
 
 function buildContextLabel({ kind, course, degree, klass, board }) {
@@ -102,10 +124,9 @@ function isAllowedOrigin(origin) {
   if (!origin) return true;
   try {
     const url = new URL(origin);
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      (url.hostname === "localhost" || url.hostname === "127.0.0.1")
-    );
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    if (url.hostname === "localhost" || url.hostname === "127.0.0.1") return true;
+    return getAllowedProductionOrigins().has(url.origin);
   } catch {
     return false;
   }
@@ -115,13 +136,16 @@ function sanitizeErrors(text) {
   return sanitizeSecretValues(sanitizeAiSecrets(text));
 }
 
-export function createApp() {
-  // Ensure SQLite database and tables are initialized
-  getDb();
-
+export function createApp({ staticDir = DEFAULT_CLIENT_DIR } = {}) {
   const app = express();
 
   app.disable("x-powered-by");
+
+  const trustProxy = resolveTrustProxy();
+  if (trustProxy !== false) {
+    app.set("trust proxy", trustProxy);
+  }
+
   app.use((_req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
@@ -148,6 +172,16 @@ export function createApp() {
   app.use("/api", (_req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     next();
+  });
+
+  // Ensure database tables exist before handling API requests (idempotent, runs once)
+  app.use("/api", async (_req, _res, next) => {
+    try {
+      await initDb();
+      next();
+    } catch (error) {
+      next(error);
+    }
   });
 
   // Rate limiters
@@ -192,8 +226,8 @@ export function createApp() {
 
   // ---------- Public routes (signup, login, logout, basic health) ----------
 
-  app.get("/api/health", (req, res) => {
-    const user = getAuthenticatedUserFromRequest(req);
+  app.get("/api/health", async (req, res) => {
+    const user = await getAuthenticatedUserFromRequest(req);
     if (!user) {
       return res.json({ ok: true });
     }
@@ -213,7 +247,7 @@ export function createApp() {
     const { email, password } = parsed.data;
     const db = getDb();
 
-    const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(email);
+    const existing = await db.get("SELECT id FROM users WHERE email = ?", email);
     if (existing) {
       return res.status(409).json({
         error: "An account with this email already exists. Please log in instead.",
@@ -225,9 +259,14 @@ export function createApp() {
     const now = new Date().toISOString();
 
     try {
-      db.prepare(
+      await db.run(
         "INSERT INTO users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-      ).run(id, email, passwordHash, now, now);
+        id,
+        email,
+        passwordHash,
+        now,
+        now,
+      );
     } catch (error) {
       if (String(error?.message ?? "").toLowerCase().includes("unique")) {
         return res.status(409).json({
@@ -256,9 +295,7 @@ export function createApp() {
     const { email, password } = parsed.data;
     const db = getDb();
 
-    const row = db
-      .prepare("SELECT id, email, password_hash FROM users WHERE email = ?")
-      .get(email);
+    const row = await db.get("SELECT id, email, password_hash FROM users WHERE email = ?", email);
 
     if (!row) {
       return res.status(401).json({ error: "Invalid email or password." });
@@ -269,9 +306,10 @@ export function createApp() {
       return res.status(401).json({ error: "Invalid email or password." });
     }
 
-    const profileRow = db
-      .prepare("SELECT is_student, kind, degree, course, klass, board FROM profiles WHERE user_id = ?")
-      .get(row.id);
+    const profileRow = await db.get(
+      "SELECT is_student, kind, degree, course, klass, board FROM profiles WHERE user_id = ?",
+      row.id,
+    );
 
     const user = { id: row.id, email: row.email };
     const token = signSessionToken(user);
@@ -292,11 +330,12 @@ export function createApp() {
 
   app.use("/api", requireAuth);
 
-  app.get("/api/auth/me", (req, res) => {
+  app.get("/api/auth/me", async (req, res) => {
     const db = getDb();
-    const profileRow = db
-      .prepare("SELECT is_student, kind, degree, course, klass, board FROM profiles WHERE user_id = ?")
-      .get(req.user.id);
+    const profileRow = await db.get(
+      "SELECT is_student, kind, degree, course, klass, board FROM profiles WHERE user_id = ?",
+      req.user.id,
+    );
 
     return res.json({
       user: { id: req.user.id, email: req.user.email },
@@ -304,6 +343,11 @@ export function createApp() {
       aiConfigured: isGeminiConfigured(),
       model: getGeminiModel(),
     });
+  });
+
+  app.get("/api/chat/providers", async (_req, res) => {
+    const status = await getAvailableChatProviders();
+    return res.json(status);
   });
 
   // Saved user data CRUD routes
@@ -323,26 +367,13 @@ export function createApp() {
     const extracted = await extractPdfText(req.file.buffer);
     const id = crypto.randomUUID();
 
-    const record = {
+    return res.json({
       id,
-      userId: req.user.id,
       fileName,
       text: extracted.text,
       pageCount: extracted.pageCount,
       charCount: extracted.charCount,
       size: req.file.size,
-      createdAt: new Date().toISOString(),
-    };
-
-    storeDocument(record);
-
-    return res.json({
-      id: record.id,
-      fileName: record.fileName,
-      text: record.text,
-      pageCount: record.pageCount,
-      charCount: record.charCount,
-      size: record.size,
     });
   });
 
@@ -362,20 +393,22 @@ export function createApp() {
     }
 
     const db = getDb();
-    const subjectRow = db
-      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
-      .get(req.params.id, req.user.id);
+    const subjectRow = await db.get(
+      "SELECT * FROM subjects WHERE id = ? AND user_id = ?",
+      req.params.id,
+      req.user.id,
+    );
     if (!subjectRow) {
       return res.status(404).json({ error: "Subject not found." });
     }
 
     if (category === "notes") {
-      const existingNotes = db
-        .prepare(
-          "SELECT COUNT(*) AS count FROM subject_files WHERE user_id = ? AND subject_id = ? AND category = 'notes'",
-        )
-        .get(req.user.id, req.params.id);
-      if ((existingNotes?.count ?? 0) >= MAX_NOTES_PER_SUBJECT) {
+      const existingNotes = await db.get(
+        "SELECT COUNT(*) AS count FROM subject_files WHERE user_id = ? AND subject_id = ? AND category = 'notes'",
+        req.user.id,
+        req.params.id,
+      );
+      if (Number(existingNotes?.count ?? 0) >= MAX_NOTES_PER_SUBJECT) {
         return res.status(400).json({
           error: `You can upload up to ${MAX_NOTES_PER_SUBJECT} notes PDFs per subject.`,
         });
@@ -388,25 +421,23 @@ export function createApp() {
     const fileId = `file-${crypto.randomUUID()}`;
     let replacedGeneratedFile = false;
 
-    db.exec("BEGIN");
-    try {
+    await db.transaction(async (tx) => {
       // Preserve an existing subject's legacy syllabus inside subject_files before adding notes/textbook
       // so future Generate runs combine all uploaded sources without losing or duplicating it.
       if (category !== "syllabus" && String(subjectRow.syllabus_text ?? "").trim().length > 0) {
-        const hasSyllabusRow = db
-          .prepare(
-            "SELECT 1 FROM subject_files WHERE user_id = ? AND subject_id = ? AND category = 'syllabus'",
-          )
-          .get(req.user.id, req.params.id);
+        const hasSyllabusRow = await tx.get(
+          "SELECT 1 FROM subject_files WHERE user_id = ? AND subject_id = ? AND category = 'syllabus'",
+          req.user.id,
+          req.params.id,
+        );
         if (!hasSyllabusRow) {
           const legacyText = String(subjectRow.syllabus_text).trim();
           const legacyName = subjectRow.file_name || "Previously uploaded syllabus";
-          db.prepare(
+          await tx.run(
             `INSERT INTO subject_files (
               id, user_id, subject_id, category, file_name, extracted_text,
               page_count, char_count, size, is_legacy, is_generated, created_at
             ) VALUES (?, ?, ?, 'syllabus', ?, ?, 1, ?, 0, 1, 0, ?)`,
-          ).run(
             `file-${crypto.randomUUID()}`,
             req.user.id,
             req.params.id,
@@ -419,25 +450,28 @@ export function createApp() {
       }
 
       if (category === "syllabus" || category === "textbook") {
-        const prevSlot = db
-          .prepare(
-            "SELECT id, is_generated FROM subject_files WHERE user_id = ? AND subject_id = ? AND category = ?",
-          )
-          .get(req.user.id, req.params.id, category);
+        const prevSlot = await tx.get(
+          "SELECT id, is_generated FROM subject_files WHERE user_id = ? AND subject_id = ? AND category = ?",
+          req.user.id,
+          req.params.id,
+          category,
+        );
         if (prevSlot?.is_generated) {
           replacedGeneratedFile = true;
         }
-        db.prepare(
+        await tx.run(
           "DELETE FROM subject_files WHERE user_id = ? AND subject_id = ? AND category = ?",
-        ).run(req.user.id, req.params.id, category);
+          req.user.id,
+          req.params.id,
+          category,
+        );
       }
 
-      db.prepare(
+      await tx.run(
         `INSERT INTO subject_files (
           id, user_id, subject_id, category, file_name, extracted_text,
           page_count, char_count, size, is_legacy, is_generated, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`,
-      ).run(
         fileId,
         req.user.id,
         req.params.id,
@@ -451,40 +485,37 @@ export function createApp() {
       );
 
       if (category === "syllabus") {
-        db.prepare("UPDATE subjects SET file_name = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
+        await tx.run(
+          "UPDATE subjects SET file_name = ?, updated_at = ? WHERE id = ? AND user_id = ?",
           fileName,
           now,
           req.params.id,
           req.user.id,
         );
       } else {
-        db.prepare("UPDATE subjects SET updated_at = ? WHERE id = ? AND user_id = ?").run(
+        await tx.run(
+          "UPDATE subjects SET updated_at = ? WHERE id = ? AND user_id = ?",
           now,
           req.params.id,
           req.user.id,
         );
       }
-
-      db.exec("COMMIT");
-    } catch (error) {
-      db.exec("ROLLBACK");
-      throw error;
-    }
+    });
 
     if (replacedGeneratedFile) {
-      rebuildSubjectCombinedMaterial(db, req.user.id, req.params.id, {
+      await rebuildSubjectCombinedMaterial(db, req.user.id, req.params.id, {
         preserveLegacyIfEmpty: false,
       });
     }
 
-    const insertedRow = db
-      .prepare(
-        `SELECT ${SUBJECT_FILE_SELECT_COLS}
-         FROM subject_files
-         WHERE id = ? AND user_id = ?`,
-      )
-      .get(fileId, req.user.id);
-    const subject = getSubjectWithFiles(db, req.user.id, req.params.id);
+    const insertedRow = await db.get(
+      `SELECT ${SUBJECT_FILE_SELECT_COLS}
+       FROM subject_files
+       WHERE id = ? AND user_id = ?`,
+      fileId,
+      req.user.id,
+    );
+    const subject = await getSubjectWithFiles(db, req.user.id, req.params.id);
 
     return res.status(201).json({
       file: mapSubjectFileRow(insertedRow),
@@ -867,25 +898,28 @@ Rules:
     const subjectId = subjectIdParsed.data;
 
     const db = getDb();
-    const subjectRow = db
-      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
-      .get(subjectId, req.user.id);
+    const subjectRow = await db.get(
+      "SELECT * FROM subjects WHERE id = ? AND user_id = ?",
+      subjectId,
+      req.user.id,
+    );
     if (!subjectRow) {
       return res.status(404).json({ error: "Subject not found." });
     }
 
-    const fileRows = db
-      .prepare(
-        `SELECT id, category, file_name, extracted_text, is_legacy, is_generated, created_at
-         FROM subject_files
-         WHERE user_id = ? AND subject_id = ?
-         ORDER BY created_at ASC`,
-      )
-      .all(req.user.id, subjectId);
+    const fileRows = await db.all(
+      `SELECT id, category, file_name, extracted_text, is_legacy, is_generated, created_at
+       FROM subject_files
+       WHERE user_id = ? AND subject_id = ?
+       ORDER BY created_at ASC`,
+      req.user.id,
+      subjectId,
+    );
 
-    const profileRow = db
-      .prepare("SELECT kind, degree, course, klass, board FROM profiles WHERE user_id = ?")
-      .get(req.user.id);
+    const profileRow = await db.get(
+      "SELECT kind, degree, course, klass, board FROM profiles WHERE user_id = ?",
+      req.user.id,
+    );
 
     const kind = subjectRow.kind || profileRow?.kind || "college";
     const degree = subjectRow.degree || profileRow?.degree || "";
@@ -900,7 +934,7 @@ Rules:
         return res.status(400).json({ error: NO_FILES_MESSAGE });
       }
       if (Boolean(subjectRow.is_generated)) {
-        const currentSubject = getSubjectWithFiles(db, req.user.id, subjectId);
+        const currentSubject = await getSubjectWithFiles(db, req.user.id, subjectId);
         return res.json({
           alreadyGenerated: true,
           message: ALREADY_GENERATED_MESSAGE,
@@ -937,13 +971,12 @@ Rules:
       });
       const now = new Date().toISOString();
 
-      db.prepare(
+      await db.run(
         `UPDATE subjects
          SET kind = ?, degree = ?, course = ?, klass = ?, board = ?,
              topics_json = ?, study_guide_json = ?, expected_questions_json = ?,
              quiz_json = ?, flashcards_json = ?, is_generated = 1, updated_at = ?
          WHERE id = ? AND user_id = ?`,
-      ).run(
         kind,
         degree,
         course,
@@ -959,7 +992,7 @@ Rules:
         req.user.id,
       );
 
-      const updatedSubject = getSubjectWithFiles(db, req.user.id, subjectId);
+      const updatedSubject = await getSubjectWithFiles(db, req.user.id, subjectId);
       return res.json({
         alreadyGenerated: false,
         generatedCount: 1,
@@ -972,7 +1005,7 @@ Rules:
 
     // Never regenerate files that are already generated
     if (newFiles.length === 0) {
-      const currentSubject = getSubjectWithFiles(db, req.user.id, subjectId);
+      const currentSubject = await getSubjectWithFiles(db, req.user.id, subjectId);
       return res.json({
         alreadyGenerated: true,
         message: ALREADY_GENERATED_MESSAGE,
@@ -1038,7 +1071,7 @@ Rules:
         );
 
         const now = new Date().toISOString();
-        db.prepare(
+        await db.run(
           `UPDATE subject_files
            SET is_generated = 1,
                topics_json = ?,
@@ -1048,7 +1081,6 @@ Rules:
                flashcards_json = ?,
                generated_at = ?
            WHERE id = ? AND subject_id = ? AND user_id = ?`,
-        ).run(
           JSON.stringify(stabilized.topics),
           JSON.stringify(stabilized.studyGuide),
           JSON.stringify(analysis.expectedQuestions),
@@ -1064,7 +1096,7 @@ Rules:
       } catch (error) {
         if (isAuthOrConfigError(error) || isSafetyError(error) || !isGeminiConfigured()) {
           if (generatedFileIds.length > 0) {
-            rebuildSubjectCombinedMaterial(db, req.user.id, subjectId, {
+            await rebuildSubjectCombinedMaterial(db, req.user.id, subjectId, {
               preserveLegacyIfEmpty: false,
             });
           }
@@ -1085,13 +1117,21 @@ Rules:
       );
     }
 
-    db.prepare(
+    await db.run(
       `UPDATE subjects
        SET kind = ?, degree = ?, course = ?, klass = ?, board = ?, updated_at = ?
        WHERE id = ? AND user_id = ?`,
-    ).run(kind, degree, course, klass, board, new Date().toISOString(), subjectId, req.user.id);
+      kind,
+      degree,
+      course,
+      klass,
+      board,
+      new Date().toISOString(),
+      subjectId,
+      req.user.id,
+    );
 
-    const updatedSubject = rebuildSubjectCombinedMaterial(db, req.user.id, subjectId, {
+    const updatedSubject = await rebuildSubjectCombinedMaterial(db, req.user.id, subjectId, {
       preserveLegacyIfEmpty: false,
     });
 
@@ -1121,9 +1161,11 @@ Rules:
     const { fileId } = bodyParsed.data;
 
     const db = getDb();
-    const subjectRow = db
-      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
-      .get(subjectId, req.user.id);
+    const subjectRow = await db.get(
+      "SELECT * FROM subjects WHERE id = ? AND user_id = ?",
+      subjectId,
+      req.user.id,
+    );
     if (!subjectRow) {
       return res.status(404).json({ error: "Subject not found." });
     }
@@ -1133,13 +1175,14 @@ Rules:
 
     let fileRow = null;
     if (fileId) {
-      fileRow = db
-        .prepare(
-          `SELECT id, extracted_text, topics_json, study_guide_json
-           FROM subject_files
-           WHERE id = ? AND subject_id = ? AND user_id = ?`,
-        )
-        .get(fileId, subjectId, req.user.id);
+      fileRow = await db.get(
+        `SELECT id, extracted_text, topics_json, study_guide_json
+         FROM subject_files
+         WHERE id = ? AND subject_id = ? AND user_id = ?`,
+        fileId,
+        subjectId,
+        req.user.id,
+      );
       if (!fileRow) {
         return res.status(404).json({ error: "File not found." });
       }
@@ -1172,7 +1215,7 @@ Rules:
 
     // Reuse cached questions immediately without calling Gemini
     if (existingQuestions.length > 0) {
-      const subject = getSubjectWithFiles(db, req.user.id, subjectId);
+      const subject = await getSubjectWithFiles(db, req.user.id, subjectId);
       return res.json({
         topicId,
         checkQuestions: existingQuestions,
@@ -1210,11 +1253,10 @@ Rules:
     // Update subject combined JSON
     const updatedSubjectTopics = patchList(subjectTopics, false);
     const updatedSubjectGuide = patchList(subjectGuide, true);
-    db.prepare(
+    await db.run(
       `UPDATE subjects
        SET topics_json = ?, study_guide_json = ?, updated_at = ?
        WHERE id = ? AND user_id = ?`,
-    ).run(
       JSON.stringify(updatedSubjectTopics),
       JSON.stringify(updatedSubjectGuide),
       now,
@@ -1223,18 +1265,12 @@ Rules:
     );
 
     // Also update any generated subject_files rows containing this topic so single-file view stays in sync
-    const allGeneratedFiles = db
-      .prepare(
-        `SELECT id, topics_json, study_guide_json
-         FROM subject_files
-         WHERE user_id = ? AND subject_id = ? AND is_generated = 1`,
-      )
-      .all(req.user.id, subjectId);
-
-    const updateFileStmt = db.prepare(
-      `UPDATE subject_files
-       SET topics_json = ?, study_guide_json = ?
-       WHERE id = ? AND subject_id = ? AND user_id = ?`,
+    const allGeneratedFiles = await db.all(
+      `SELECT id, topics_json, study_guide_json
+       FROM subject_files
+       WHERE user_id = ? AND subject_id = ? AND is_generated = 1`,
+      req.user.id,
+      subjectId,
     );
 
     for (const f of allGeneratedFiles) {
@@ -1254,7 +1290,10 @@ Rules:
               (targetTitleKey && normalizeKey(item.title) === targetTitleKey)),
         );
       if (!hasMatch) continue;
-      updateFileStmt.run(
+      await db.run(
+        `UPDATE subject_files
+         SET topics_json = ?, study_guide_json = ?
+         WHERE id = ? AND subject_id = ? AND user_id = ?`,
         JSON.stringify(patchList(fTopics, false)),
         JSON.stringify(patchList(fGuide, true)),
         f.id,
@@ -1263,7 +1302,7 @@ Rules:
       );
     }
 
-    const updatedSubject = getSubjectWithFiles(db, req.user.id, subjectId);
+    const updatedSubject = await getSubjectWithFiles(db, req.user.id, subjectId);
     return res.json({
       topicId,
       checkQuestions,
@@ -1517,9 +1556,47 @@ ${isMultiChunk ? "Focus flashcards on the concepts covered in THIS syllabus sect
     return res.json({ flashcards });
   });
 
-  app.use((_req, res) => {
+  // Unknown API endpoints always return JSON 404
+  app.use("/api", (_req, res) => {
     res.status(404).json({ error: "API endpoint not found." });
   });
+
+  // Serve built frontend static assets and SPA fallback when available
+  const resolvedStaticDir = staticDir ? path.resolve(staticDir) : "";
+  const indexHtmlPath = resolvedStaticDir ? path.join(resolvedStaticDir, "index.html") : "";
+  const hasFrontendBuild = Boolean(indexHtmlPath && fs.existsSync(indexHtmlPath));
+
+  if (hasFrontendBuild) {
+    const assetsDir = path.join(resolvedStaticDir, "assets");
+    if (fs.existsSync(assetsDir)) {
+      app.use(
+        "/assets",
+        express.static(assetsDir, {
+          maxAge: "1y",
+          immutable: true,
+          fallthrough: false,
+        }),
+      );
+    }
+
+    app.use(
+      express.static(resolvedStaticDir, {
+        index: false,
+        maxAge: "1h",
+      }),
+    );
+
+    app.use((req, res, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") return next();
+      if (req.path.startsWith("/api")) return next();
+      res.setHeader("Cache-Control", "no-cache");
+      return res.sendFile(indexHtmlPath);
+    });
+  } else {
+    app.use((_req, res) => {
+      res.status(404).json({ error: "API endpoint not found." });
+    });
+  }
 
   // Central error handler (never expose API keys, JWT secrets, passwords, or stack traces)
   app.use((err, _req, res, _next) => {
@@ -1552,13 +1629,30 @@ const isMainModule =
   process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMainModule) {
-  const app = createApp();
-  app.listen(PORT, "127.0.0.1", () => {
-    const aiStatus = isGeminiConfigured()
-      ? `Gemini configured (model: ${getGeminiModel()})`
-      : "GEMINI_API_KEY not set (add it to .env to enable AI features)";
-    console.log(
-      `Smart Study Material AI backend listening on http://localhost:${PORT} — SQLite: ${getDbPath()} — ${aiStatus}`,
-    );
-  });
+  const isProd = process.env.NODE_ENV === "production";
+  const host = process.env.HOST?.trim() || (isProd ? "0.0.0.0" : "127.0.0.1");
+
+  Promise.resolve()
+    .then(async () => {
+      assertAuthConfigForProduction();
+      await initDb();
+      const app = createApp();
+      app.listen(PORT, host, () => {
+        const dbMode = getDbMode();
+        const dbLabel = dbMode === "turso" ? "Turso" : `SQLite (${getDbPath()})`;
+        const aiStatus = isGeminiConfigured()
+          ? `Gemini configured (model: ${getGeminiModel()})`
+          : "GEMINI_API_KEY not set";
+        const frontendStatus = fs.existsSync(path.join(DEFAULT_CLIENT_DIR, "index.html"))
+          ? "serving built frontend"
+          : "API only (no built frontend found)";
+        console.log(
+          `Smart Study Material AI listening on http://${host}:${PORT} — DB: ${dbLabel} — ${aiStatus} — ${frontendStatus}`,
+        );
+      });
+    })
+    .catch((error) => {
+      console.error("[startup failed]", sanitizeErrors(error?.message ?? "Unexpected startup error"));
+      process.exit(1);
+    });
 }

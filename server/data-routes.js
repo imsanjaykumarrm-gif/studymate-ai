@@ -81,26 +81,28 @@ export function mapSubjectFileRow(row) {
   };
 }
 
-export function rebuildSubjectCombinedMaterial(
+export async function rebuildSubjectCombinedMaterial(
   db,
   userId,
   subjectId,
   { preserveLegacyIfEmpty = false } = {},
 ) {
-  const subjectRow = db
-    .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
-    .get(subjectId, userId);
+  const subjectRow = await db.get(
+    "SELECT * FROM subjects WHERE id = ? AND user_id = ?",
+    subjectId,
+    userId,
+  );
   if (!subjectRow) return null;
 
-  const allRows = db
-    .prepare(
-      `SELECT id, category, file_name, extracted_text, is_legacy, is_generated,
-              topics_json, study_guide_json, expected_questions_json, quiz_json, flashcards_json, created_at
-       FROM subject_files
-       WHERE user_id = ? AND subject_id = ?
-       ORDER BY created_at ASC`,
-    )
-    .all(userId, subjectId);
+  const allRows = await db.all(
+    `SELECT id, category, file_name, extracted_text, is_legacy, is_generated,
+            topics_json, study_guide_json, expected_questions_json, quiz_json, flashcards_json, created_at
+     FROM subject_files
+     WHERE user_id = ? AND subject_id = ?
+     ORDER BY created_at ASC`,
+    userId,
+    subjectId,
+  );
 
   const sources = allRows
     .map((r) => ({
@@ -134,13 +136,12 @@ export function rebuildSubjectCombinedMaterial(
     });
 
     const nextFileName = syllabusRow?.file_name ?? subjectRow.file_name ?? null;
-    db.prepare(
+    await db.run(
       `UPDATE subjects
        SET file_name = ?, syllabus_text = ?,
            topics_json = ?, study_guide_json = ?, expected_questions_json = ?,
            quiz_json = ?, flashcards_json = ?, is_generated = 1, updated_at = ?
        WHERE id = ? AND user_id = ?`,
-    ).run(
       nextFileName,
       combinedText,
       JSON.stringify(combined.topics),
@@ -154,20 +155,29 @@ export function rebuildSubjectCombinedMaterial(
     );
   } else if (preserveLegacyIfEmpty && Boolean(subjectRow.is_generated)) {
     const nextFileName = syllabusRow?.file_name ?? subjectRow.file_name ?? null;
-    db.prepare(
+    await db.run(
       `UPDATE subjects
        SET file_name = ?, updated_at = ?
        WHERE id = ? AND user_id = ?`,
-    ).run(nextFileName, now, subjectId, userId);
+      nextFileName,
+      now,
+      subjectId,
+      userId,
+    );
   } else {
     const nextFileName = syllabusRow?.file_name ?? null;
-    db.prepare(
+    await db.run(
       `UPDATE subjects
        SET file_name = ?, syllabus_text = ?,
            topics_json = '[]', study_guide_json = '[]', expected_questions_json = '[]',
            quiz_json = '[]', flashcards_json = '[]', is_generated = 0, updated_at = ?
        WHERE id = ? AND user_id = ?`,
-    ).run(nextFileName, combinedText, now, subjectId, userId);
+      nextFileName,
+      combinedText,
+      now,
+      subjectId,
+      userId,
+    );
   }
 
   return getSubjectWithFiles(db, userId, subjectId);
@@ -206,15 +216,14 @@ export function mapSubjectRow(row, files = []) {
   };
 }
 
-export function getSubjectFilesMap(db, userId) {
-  const rows = db
-    .prepare(
-      `SELECT ${SUBJECT_FILE_SELECT_COLS}
-       FROM subject_files
-       WHERE user_id = ?
-       ORDER BY created_at ASC`,
-    )
-    .all(userId);
+export async function getSubjectFilesMap(db, userId) {
+  const rows = await db.all(
+    `SELECT ${SUBJECT_FILE_SELECT_COLS}
+     FROM subject_files
+     WHERE user_id = ?
+     ORDER BY created_at ASC`,
+    userId,
+  );
   const map = new Map();
   for (const row of rows) {
     const file = mapSubjectFileRow(row);
@@ -225,24 +234,26 @@ export function getSubjectFilesMap(db, userId) {
   return map;
 }
 
-export function getSubjectFilesForUser(db, userId, subjectId) {
-  return db
-    .prepare(
-      `SELECT ${SUBJECT_FILE_SELECT_COLS}
-       FROM subject_files
-       WHERE user_id = ? AND subject_id = ?
-       ORDER BY created_at ASC`,
-    )
-    .all(userId, subjectId)
-    .map(mapSubjectFileRow);
+export async function getSubjectFilesForUser(db, userId, subjectId) {
+  const rows = await db.all(
+    `SELECT ${SUBJECT_FILE_SELECT_COLS}
+     FROM subject_files
+     WHERE user_id = ? AND subject_id = ?
+     ORDER BY created_at ASC`,
+    userId,
+    subjectId,
+  );
+  return rows.map(mapSubjectFileRow);
 }
 
-export function getSubjectWithFiles(db, userId, subjectId) {
-  const row = db
-    .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
-    .get(subjectId, userId);
+export async function getSubjectWithFiles(db, userId, subjectId) {
+  const row = await db.get(
+    "SELECT * FROM subjects WHERE id = ? AND user_id = ?",
+    subjectId,
+    userId,
+  );
   if (!row) return null;
-  const files = getSubjectFilesForUser(db, userId, subjectId);
+  const files = await getSubjectFilesForUser(db, userId, subjectId);
   return mapSubjectRow(row, files);
 }
 
@@ -281,44 +292,42 @@ function mapQuizAttemptRow(row) {
   };
 }
 
-function ensureUserOwnsSubject(db, userId, subjectId) {
-  return db
-    .prepare("SELECT id FROM subjects WHERE id = ? AND user_id = ?")
-    .get(subjectId, userId);
+async function ensureUserOwnsSubject(db, userId, subjectId) {
+  return db.get("SELECT id FROM subjects WHERE id = ? AND user_id = ?", subjectId, userId);
 }
 
-export function getUserBootstrapData(userId) {
+export async function getUserBootstrapData(userId) {
   const db = getDb();
 
-  const profileRow = db
-    .prepare(
-      "SELECT name, dob, is_student, kind, institution, degree, course, klass, board FROM profiles WHERE user_id = ?",
-    )
-    .get(userId);
+  const profileRow = await db.get(
+    "SELECT name, dob, is_student, kind, institution, degree, course, klass, board FROM profiles WHERE user_id = ?",
+    userId,
+  );
   const mappedProfile = mapProfileRow(profileRow);
 
-  const subjectFilesMap = getSubjectFilesMap(db, userId);
-  const subjectRows = db
-    .prepare("SELECT * FROM subjects WHERE user_id = ? ORDER BY created_at DESC")
-    .all(userId);
+  const subjectFilesMap = await getSubjectFilesMap(db, userId);
+  const subjectRows = await db.all(
+    "SELECT * FROM subjects WHERE user_id = ? ORDER BY created_at DESC",
+    userId,
+  );
   const subjects = subjectRows.map((row) =>
     mapSubjectRow(row, subjectFilesMap.get(row.id) ?? []),
   );
 
-  const completedRows = db
-    .prepare("SELECT subject_id, topic_id FROM completed_topics WHERE user_id = ?")
-    .all(userId);
+  const completedRows = await db.all(
+    "SELECT subject_id, topic_id FROM completed_topics WHERE user_id = ?",
+    userId,
+  );
   const completed = {};
   for (const row of completedRows) {
     if (!completed[row.subject_id]) completed[row.subject_id] = [];
     completed[row.subject_id].push(row.topic_id);
   }
 
-  const attemptRows = db
-    .prepare(
-      "SELECT * FROM quiz_attempts WHERE user_id = ? ORDER BY created_at ASC",
-    )
-    .all(userId);
+  const attemptRows = await db.all(
+    "SELECT * FROM quiz_attempts WHERE user_id = ? ORDER BY created_at ASC",
+    userId,
+  );
   const quizAttempts = {};
   const quizScores = {};
   for (const row of attemptRows) {
@@ -329,14 +338,16 @@ export function getUserBootstrapData(userId) {
     quizScores[attempt.subjectId].push(attempt.percent);
   }
 
-  const chatRows = db
-    .prepare("SELECT * FROM chats WHERE user_id = ? ORDER BY updated_at DESC")
-    .all(userId);
+  const chatRows = await db.all(
+    "SELECT * FROM chats WHERE user_id = ? ORDER BY updated_at DESC",
+    userId,
+  );
   const chats = chatRows.map(mapChatRow);
 
-  const paperRows = db
-    .prepare("SELECT * FROM papers WHERE user_id = ? ORDER BY created_at DESC")
-    .all(userId);
+  const paperRows = await db.all(
+    "SELECT * FROM papers WHERE user_id = ? ORDER BY created_at DESC",
+    userId,
+  );
   const papers = paperRows.map(mapPaperRow);
 
   return {
@@ -356,8 +367,8 @@ export function createDataRouter() {
   const router = express.Router();
 
   // Bootstrap all saved state for the authenticated user
-  router.get("/bootstrap", (req, res) => {
-    const data = getUserBootstrapData(req.user.id);
+  router.get("/bootstrap", async (req, res) => {
+    const data = await getUserBootstrapData(req.user.id);
     return res.json({
       user: { id: req.user.id, email: req.user.email },
       ...data,
@@ -365,13 +376,12 @@ export function createDataRouter() {
   });
 
   // Profile
-  router.get("/profile", (req, res) => {
+  router.get("/profile", async (req, res) => {
     const db = getDb();
-    const row = db
-      .prepare(
-        "SELECT name, dob, is_student, kind, institution, degree, course, klass, board FROM profiles WHERE user_id = ?",
-      )
-      .get(req.user.id);
+    const row = await db.get(
+      "SELECT name, dob, is_student, kind, institution, degree, course, klass, board FROM profiles WHERE user_id = ?",
+      req.user.id,
+    );
     const profile = mapProfileRow(row);
     return res.json({
       profile: profile ?? DEFAULT_PROFILE,
@@ -380,7 +390,7 @@ export function createDataRouter() {
     });
   });
 
-  router.put("/profile", (req, res) => {
+  router.put("/profile", async (req, res) => {
     const parsed = profileSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: formatZodError(parsed.error) });
@@ -396,7 +406,7 @@ export function createDataRouter() {
     const now = new Date().toISOString();
 
     const db = getDb();
-    db.prepare(
+    await db.run(
       `INSERT INTO profiles (
          user_id, name, dob, is_student, kind, institution,
          degree, course, klass, board, updated_at
@@ -413,7 +423,6 @@ export function createDataRouter() {
          klass = excluded.klass,
          board = excluded.board,
          updated_at = excluded.updated_at`,
-    ).run(
       req.user.id,
       name,
       dob,
@@ -445,20 +454,21 @@ export function createDataRouter() {
   });
 
   // Subjects
-  router.get("/subjects", (req, res) => {
+  router.get("/subjects", async (req, res) => {
     const db = getDb();
-    const subjectFilesMap = getSubjectFilesMap(db, req.user.id);
-    const rows = db
-      .prepare("SELECT * FROM subjects WHERE user_id = ? ORDER BY created_at DESC")
-      .all(req.user.id);
+    const subjectFilesMap = await getSubjectFilesMap(db, req.user.id);
+    const rows = await db.all(
+      "SELECT * FROM subjects WHERE user_id = ? ORDER BY created_at DESC",
+      req.user.id,
+    );
     return res.json({
       subjects: rows.map((row) => mapSubjectRow(row, subjectFilesMap.get(row.id) ?? [])),
     });
   });
 
-  router.get("/subjects/:id", (req, res) => {
+  router.get("/subjects/:id", async (req, res) => {
     const db = getDb();
-    const subject = getSubjectWithFiles(db, req.user.id, req.params.id);
+    const subject = await getSubjectWithFiles(db, req.user.id, req.params.id);
     if (!subject) {
       return res.status(404).json({ error: "Subject not found." });
     }
@@ -466,47 +476,51 @@ export function createDataRouter() {
   });
 
   // Subject uploaded files (syllabus, notes, textbook)
-  router.get("/subjects/:id/files", (req, res) => {
+  router.get("/subjects/:id/files", async (req, res) => {
     const db = getDb();
-    if (!ensureUserOwnsSubject(db, req.user.id, req.params.id)) {
+    if (!(await ensureUserOwnsSubject(db, req.user.id, req.params.id))) {
       return res.status(404).json({ error: "Subject not found." });
     }
-    const files = getSubjectFilesForUser(db, req.user.id, req.params.id);
+    const files = await getSubjectFilesForUser(db, req.user.id, req.params.id);
     return res.json({ files });
   });
 
-  router.get("/subjects/:id/files/:fileId/material", (req, res) => {
+  router.get("/subjects/:id/files/:fileId/material", async (req, res) => {
     const db = getDb();
-    if (!ensureUserOwnsSubject(db, req.user.id, req.params.id)) {
+    if (!(await ensureUserOwnsSubject(db, req.user.id, req.params.id))) {
       return res.status(404).json({ error: "Subject not found." });
     }
-    const fileRow = db
-      .prepare(
-        `SELECT ${SUBJECT_FILE_SELECT_COLS}
-         FROM subject_files
-         WHERE id = ? AND subject_id = ? AND user_id = ?`,
-      )
-      .get(req.params.fileId, req.params.id, req.user.id);
+    const fileRow = await db.get(
+      `SELECT ${SUBJECT_FILE_SELECT_COLS}
+       FROM subject_files
+       WHERE id = ? AND subject_id = ? AND user_id = ?`,
+      req.params.fileId,
+      req.params.id,
+      req.user.id,
+    );
     if (!fileRow) {
       return res.status(404).json({ error: "File not found." });
     }
     return res.json({ file: mapSubjectFileRow(fileRow) });
   });
 
-  router.patch("/subjects/:id/files/:fileId", (req, res) => {
+  router.patch("/subjects/:id/files/:fileId", async (req, res) => {
     const parsed = updateSubjectFileMaterialSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: formatZodError(parsed.error) });
     }
 
     const db = getDb();
-    if (!ensureUserOwnsSubject(db, req.user.id, req.params.id)) {
+    if (!(await ensureUserOwnsSubject(db, req.user.id, req.params.id))) {
       return res.status(404).json({ error: "Subject not found." });
     }
 
-    const fileRow = db
-      .prepare("SELECT id FROM subject_files WHERE id = ? AND subject_id = ? AND user_id = ?")
-      .get(req.params.fileId, req.params.id, req.user.id);
+    const fileRow = await db.get(
+      "SELECT id FROM subject_files WHERE id = ? AND subject_id = ? AND user_id = ?",
+      req.params.fileId,
+      req.params.id,
+      req.user.id,
+    );
     if (!fileRow) {
       return res.status(404).json({ error: "File not found." });
     }
@@ -523,57 +537,65 @@ export function createDataRouter() {
     }
     values.push(req.params.fileId, req.params.id, req.user.id);
 
-    db.prepare(
+    await db.run(
       `UPDATE subject_files SET ${fields.join(", ")} WHERE id = ? AND subject_id = ? AND user_id = ?`,
-    ).run(...values);
+      ...values,
+    );
 
-    const subject = rebuildSubjectCombinedMaterial(db, req.user.id, req.params.id, {
+    const subject = await rebuildSubjectCombinedMaterial(db, req.user.id, req.params.id, {
       preserveLegacyIfEmpty: true,
     });
-    const updatedRow = db
-      .prepare(
-        `SELECT ${SUBJECT_FILE_SELECT_COLS}
-         FROM subject_files
-         WHERE id = ? AND subject_id = ? AND user_id = ?`,
-      )
-      .get(req.params.fileId, req.params.id, req.user.id);
+    const updatedRow = await db.get(
+      `SELECT ${SUBJECT_FILE_SELECT_COLS}
+       FROM subject_files
+       WHERE id = ? AND subject_id = ? AND user_id = ?`,
+      req.params.fileId,
+      req.params.id,
+      req.user.id,
+    );
 
     return res.json({ file: mapSubjectFileRow(updatedRow), subject });
   });
 
-  router.delete("/subjects/:id/files/:fileId", (req, res) => {
+  router.delete("/subjects/:id/files/:fileId", async (req, res) => {
     const db = getDb();
-    const subjectRow = db
-      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
-      .get(req.params.id, req.user.id);
+    const subjectRow = await db.get(
+      "SELECT * FROM subjects WHERE id = ? AND user_id = ?",
+      req.params.id,
+      req.user.id,
+    );
     if (!subjectRow) {
       return res.status(404).json({ error: "Subject not found." });
     }
 
-    const fileRow = db
-      .prepare(
-        "SELECT id, category, file_name, is_legacy, is_generated FROM subject_files WHERE id = ? AND subject_id = ? AND user_id = ?",
-      )
-      .get(req.params.fileId, req.params.id, req.user.id);
+    const fileRow = await db.get(
+      "SELECT id, category, file_name, is_legacy, is_generated FROM subject_files WHERE id = ? AND subject_id = ? AND user_id = ?",
+      req.params.fileId,
+      req.params.id,
+      req.user.id,
+    );
     if (!fileRow) {
       return res.status(404).json({ error: "File not found." });
     }
 
-    db.prepare(
+    await db.run(
       "DELETE FROM subject_files WHERE id = ? AND subject_id = ? AND user_id = ?",
-    ).run(req.params.fileId, req.params.id, req.user.id);
+      req.params.fileId,
+      req.params.id,
+      req.user.id,
+    );
 
     // Rebuild the subject's combined material from remaining generated files.
     // Preserve legacy subject material only when deleting an ungenerated non-legacy file.
     const preserveLegacyIfEmpty = !fileRow.is_generated && !fileRow.is_legacy;
-    const subject = rebuildSubjectCombinedMaterial(db, req.user.id, req.params.id, {
+    const subject = await rebuildSubjectCombinedMaterial(db, req.user.id, req.params.id, {
       preserveLegacyIfEmpty,
     });
 
     return res.json({ ok: true, id: req.params.fileId, subject });
   });
 
-  router.post("/subjects", (req, res) => {
+  router.post("/subjects", async (req, res) => {
     const parsed = createSubjectSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: formatZodError(parsed.error) });
@@ -585,19 +607,18 @@ export function createDataRouter() {
     const examDate = computeExamDate(data.examInDays);
 
     let id = data.id || `sub-${crypto.randomUUID()}`;
-    const existing = db.prepare("SELECT id FROM subjects WHERE id = ?").get(id);
+    const existing = await db.get("SELECT id FROM subjects WHERE id = ?", id);
     if (existing) {
       id = `sub-${crypto.randomUUID()}`;
     }
 
-    db.prepare(
+    await db.run(
       `INSERT INTO subjects (
         id, user_id, name, kind, course, degree, klass, board,
         exam_in_days, exam_date, file_name, syllabus_id, syllabus_text,
         topics_json, study_guide_json, expected_questions_json,
         quiz_json, flashcards_json, is_generated, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
       id,
       req.user.id,
       data.name,
@@ -621,20 +642,22 @@ export function createDataRouter() {
       now,
     );
 
-    const created = getSubjectWithFiles(db, req.user.id, id);
+    const created = await getSubjectWithFiles(db, req.user.id, id);
     return res.status(201).json({ subject: created });
   });
 
-  router.patch("/subjects/:id", (req, res) => {
+  router.patch("/subjects/:id", async (req, res) => {
     const parsed = updateSubjectSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: formatZodError(parsed.error) });
     }
 
     const db = getDb();
-    const existing = db
-      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
-      .get(req.params.id, req.user.id);
+    const existing = await db.get(
+      "SELECT * FROM subjects WHERE id = ? AND user_id = ?",
+      req.params.id,
+      req.user.id,
+    );
     if (!existing) {
       return res.status(404).json({ error: "Subject not found." });
     }
@@ -686,19 +709,19 @@ export function createDataRouter() {
     values.push(new Date().toISOString());
     values.push(req.params.id, req.user.id);
 
-    db.prepare(`UPDATE subjects SET ${fields.join(", ")} WHERE id = ? AND user_id = ?`).run(
-      ...values,
-    );
+    await db.run(`UPDATE subjects SET ${fields.join(", ")} WHERE id = ? AND user_id = ?`, ...values);
 
-    const updated = getSubjectWithFiles(db, req.user.id, req.params.id);
+    const updated = await getSubjectWithFiles(db, req.user.id, req.params.id);
     return res.json({ subject: updated });
   });
 
-  router.delete("/subjects/:id", (req, res) => {
+  router.delete("/subjects/:id", async (req, res) => {
     const db = getDb();
-    const result = db
-      .prepare("DELETE FROM subjects WHERE id = ? AND user_id = ?")
-      .run(req.params.id, req.user.id);
+    const result = await db.run(
+      "DELETE FROM subjects WHERE id = ? AND user_id = ?",
+      req.params.id,
+      req.user.id,
+    );
 
     if (result.changes === 0) {
       return res.status(404).json({ error: "Subject not found." });
@@ -707,9 +730,9 @@ export function createDataRouter() {
   });
 
   // Manual topic completion is disabled; topics are completed automatically via check questions
-  router.put("/subjects/:id/completed", (req, res) => {
+  router.put("/subjects/:id/completed", async (req, res) => {
     const db = getDb();
-    if (!ensureUserOwnsSubject(db, req.user.id, req.params.id)) {
+    if (!(await ensureUserOwnsSubject(db, req.user.id, req.params.id))) {
       return res.status(404).json({ error: "Subject not found." });
     }
     return res.status(403).json({
@@ -718,7 +741,7 @@ export function createDataRouter() {
   });
 
   // Verify a topic check-question answer server-side and auto-complete the topic if correct
-  router.post("/subjects/:id/topics/:topicId/answer", (req, res) => {
+  router.post("/subjects/:id/topics/:topicId/answer", async (req, res) => {
     const subjectIdParsed = safeId.safeParse(req.params.id);
     const topicIdParsed = safeTopicId.safeParse(req.params.topicId);
     if (!subjectIdParsed.success || !topicIdParsed.success) {
@@ -735,9 +758,11 @@ export function createDataRouter() {
     const { questionId, selectedIndex, fileId } = parsed.data;
 
     const db = getDb();
-    const subjectRow = db
-      .prepare("SELECT * FROM subjects WHERE id = ? AND user_id = ?")
-      .get(subjectId, req.user.id);
+    const subjectRow = await db.get(
+      "SELECT * FROM subjects WHERE id = ? AND user_id = ?",
+      subjectId,
+      req.user.id,
+    );
     if (!subjectRow) {
       return res.status(404).json({ error: "Subject not found." });
     }
@@ -748,13 +773,14 @@ export function createDataRouter() {
     let candidateTopics = [];
     let candidateGuide = [];
     if (fileId) {
-      const fileRow = db
-        .prepare(
-          `SELECT topics_json, study_guide_json
-           FROM subject_files
-           WHERE id = ? AND subject_id = ? AND user_id = ?`,
-        )
-        .get(fileId, subjectId, req.user.id);
+      const fileRow = await db.get(
+        `SELECT topics_json, study_guide_json
+         FROM subject_files
+         WHERE id = ? AND subject_id = ? AND user_id = ?`,
+        fileId,
+        subjectId,
+        req.user.id,
+      );
       if (!fileRow) {
         return res.status(404).json({ error: "File not found." });
       }
@@ -809,33 +835,37 @@ export function createDataRouter() {
       }
     }
 
-    const existingBefore = db
-      .prepare(
-        "SELECT 1 FROM completed_topics WHERE user_id = ? AND subject_id = ? AND topic_id = ?",
-      )
-      .get(req.user.id, subjectId, topicId);
+    const existingBefore = await db.get(
+      "SELECT 1 FROM completed_topics WHERE user_id = ? AND subject_id = ? AND topic_id = ?",
+      req.user.id,
+      subjectId,
+      topicId,
+    );
 
     const now = new Date().toISOString();
     let newlyCompleted = false;
 
     if (correct) {
-      const insertStmt = db.prepare(
-        `INSERT OR IGNORE INTO completed_topics (user_id, subject_id, topic_id, completed_at)
-         VALUES (?, ?, ?, ?)`,
-      );
       for (const idToMark of targetIds) {
-        const info = insertStmt.run(req.user.id, subjectId, idToMark, now);
+        const info = await db.run(
+          `INSERT OR IGNORE INTO completed_topics (user_id, subject_id, topic_id, completed_at)
+           VALUES (?, ?, ?, ?)`,
+          req.user.id,
+          subjectId,
+          idToMark,
+          now,
+        );
         if (idToMark === topicId && info.changes > 0) {
           newlyCompleted = true;
         }
       }
     }
 
-    const rows = db
-      .prepare(
-        "SELECT topic_id FROM completed_topics WHERE user_id = ? AND subject_id = ?",
-      )
-      .all(req.user.id, subjectId);
+    const rows = await db.all(
+      "SELECT topic_id FROM completed_topics WHERE user_id = ? AND subject_id = ?",
+      req.user.id,
+      subjectId,
+    );
 
     return res.json({
       correct,
@@ -850,14 +880,14 @@ export function createDataRouter() {
   });
 
   // Quiz attempts & scores
-  router.post("/subjects/:id/quiz-attempts", (req, res) => {
+  router.post("/subjects/:id/quiz-attempts", async (req, res) => {
     const parsed = quizAttemptSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: formatZodError(parsed.error) });
     }
 
     const db = getDb();
-    if (!ensureUserOwnsSubject(db, req.user.id, req.params.id)) {
+    if (!(await ensureUserOwnsSubject(db, req.user.id, req.params.id))) {
       return res.status(404).json({ error: "Subject not found." });
     }
 
@@ -866,10 +896,9 @@ export function createDataRouter() {
     const id = `qa-${crypto.randomUUID()}`;
     const now = new Date().toISOString();
 
-    db.prepare(
+    await db.run(
       `INSERT INTO quiz_attempts (id, user_id, subject_id, percent, correct, total, topic_results_json, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
       id,
       req.user.id,
       req.params.id,
@@ -880,14 +909,16 @@ export function createDataRouter() {
       now,
     );
 
-    const created = db
-      .prepare("SELECT * FROM quiz_attempts WHERE id = ? AND user_id = ?")
-      .get(id, req.user.id);
+    const created = await db.get(
+      "SELECT * FROM quiz_attempts WHERE id = ? AND user_id = ?",
+      id,
+      req.user.id,
+    );
     return res.status(201).json({ attempt: mapQuizAttemptRow(created) });
   });
 
   // Chats (per subject)
-  router.get("/chats", (req, res) => {
+  router.get("/chats", async (req, res) => {
     const db = getDb();
     const subjectId =
       typeof req.query.subjectId === "string" && req.query.subjectId.trim()
@@ -895,19 +926,20 @@ export function createDataRouter() {
         : null;
 
     const rows = subjectId
-      ? db
-          .prepare(
-            "SELECT * FROM chats WHERE user_id = ? AND subject_id = ? ORDER BY updated_at DESC",
-          )
-          .all(req.user.id, subjectId)
-      : db
-          .prepare("SELECT * FROM chats WHERE user_id = ? ORDER BY updated_at DESC")
-          .all(req.user.id);
+      ? await db.all(
+          "SELECT * FROM chats WHERE user_id = ? AND subject_id = ? ORDER BY updated_at DESC",
+          req.user.id,
+          subjectId,
+        )
+      : await db.all(
+          "SELECT * FROM chats WHERE user_id = ? ORDER BY updated_at DESC",
+          req.user.id,
+        );
 
     return res.json({ chats: rows.map(mapChatRow) });
   });
 
-  router.post("/chats", (req, res) => {
+  router.post("/chats", async (req, res) => {
     const parsed = createChatSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: formatZodError(parsed.error) });
@@ -916,12 +948,12 @@ export function createDataRouter() {
     const db = getDb();
     const { subjectId, title, messages } = parsed.data;
 
-    if (subjectId && !ensureUserOwnsSubject(db, req.user.id, subjectId)) {
+    if (subjectId && !(await ensureUserOwnsSubject(db, req.user.id, subjectId))) {
       return res.status(404).json({ error: "Subject not found." });
     }
 
     let id = parsed.data.id || `chat-${crypto.randomUUID()}`;
-    const existing = db.prepare("SELECT id FROM chats WHERE id = ?").get(id);
+    const existing = await db.get("SELECT id FROM chats WHERE id = ?", id);
     if (existing) {
       id = `chat-${crypto.randomUUID()}`;
     }
@@ -933,27 +965,38 @@ export function createDataRouter() {
     }));
     const now = new Date().toISOString();
 
-    db.prepare(
+    await db.run(
       `INSERT INTO chats (id, user_id, subject_id, title, messages_json, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run(id, req.user.id, subjectId, title, JSON.stringify(normalizedMessages), now, now);
+      id,
+      req.user.id,
+      subjectId,
+      title,
+      JSON.stringify(normalizedMessages),
+      now,
+      now,
+    );
 
-    const created = db
-      .prepare("SELECT * FROM chats WHERE id = ? AND user_id = ?")
-      .get(id, req.user.id);
+    const created = await db.get(
+      "SELECT * FROM chats WHERE id = ? AND user_id = ?",
+      id,
+      req.user.id,
+    );
     return res.status(201).json({ chat: mapChatRow(created) });
   });
 
-  router.patch("/chats/:id", (req, res) => {
+  router.patch("/chats/:id", async (req, res) => {
     const parsed = updateChatSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: formatZodError(parsed.error) });
     }
 
     const db = getDb();
-    const existing = db
-      .prepare("SELECT * FROM chats WHERE id = ? AND user_id = ?")
-      .get(req.params.id, req.user.id);
+    const existing = await db.get(
+      "SELECT * FROM chats WHERE id = ? AND user_id = ?",
+      req.params.id,
+      req.user.id,
+    );
     if (!existing) {
       return res.status(404).json({ error: "Chat not found." });
     }
@@ -977,26 +1020,28 @@ export function createDataRouter() {
     values.push(new Date().toISOString());
     values.push(req.params.id, req.user.id);
 
-    db.prepare(`UPDATE chats SET ${fields.join(", ")} WHERE id = ? AND user_id = ?`).run(
-      ...values,
-    );
+    await db.run(`UPDATE chats SET ${fields.join(", ")} WHERE id = ? AND user_id = ?`, ...values);
 
-    const updated = db
-      .prepare("SELECT * FROM chats WHERE id = ? AND user_id = ?")
-      .get(req.params.id, req.user.id);
+    const updated = await db.get(
+      "SELECT * FROM chats WHERE id = ? AND user_id = ?",
+      req.params.id,
+      req.user.id,
+    );
     return res.json({ chat: mapChatRow(updated) });
   });
 
-  router.post("/chats/:id/messages", (req, res) => {
+  router.post("/chats/:id/messages", async (req, res) => {
     const parsed = appendChatMessageSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: formatZodError(parsed.error) });
     }
 
     const db = getDb();
-    const existing = db
-      .prepare("SELECT * FROM chats WHERE id = ? AND user_id = ?")
-      .get(req.params.id, req.user.id);
+    const existing = await db.get(
+      "SELECT * FROM chats WHERE id = ? AND user_id = ?",
+      req.params.id,
+      req.user.id,
+    );
     if (!existing) {
       return res.status(404).json({ error: "Chat not found." });
     }
@@ -1012,21 +1057,29 @@ export function createDataRouter() {
     const nextMessages = [...currentMessages, nextMessage].slice(-200);
     const now = new Date().toISOString();
 
-    db.prepare(
+    await db.run(
       "UPDATE chats SET messages_json = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-    ).run(JSON.stringify(nextMessages), now, req.params.id, req.user.id);
+      JSON.stringify(nextMessages),
+      now,
+      req.params.id,
+      req.user.id,
+    );
 
-    const updated = db
-      .prepare("SELECT * FROM chats WHERE id = ? AND user_id = ?")
-      .get(req.params.id, req.user.id);
+    const updated = await db.get(
+      "SELECT * FROM chats WHERE id = ? AND user_id = ?",
+      req.params.id,
+      req.user.id,
+    );
     return res.json({ chat: mapChatRow(updated) });
   });
 
-  router.delete("/chats/:id", (req, res) => {
+  router.delete("/chats/:id", async (req, res) => {
     const db = getDb();
-    const result = db
-      .prepare("DELETE FROM chats WHERE id = ? AND user_id = ?")
-      .run(req.params.id, req.user.id);
+    const result = await db.run(
+      "DELETE FROM chats WHERE id = ? AND user_id = ?",
+      req.params.id,
+      req.user.id,
+    );
     if (result.changes === 0) {
       return res.status(404).json({ error: "Chat not found." });
     }
@@ -1034,15 +1087,16 @@ export function createDataRouter() {
   });
 
   // Uploaded previous-year papers
-  router.get("/papers", (req, res) => {
+  router.get("/papers", async (req, res) => {
     const db = getDb();
-    const rows = db
-      .prepare("SELECT * FROM papers WHERE user_id = ? ORDER BY created_at DESC")
-      .all(req.user.id);
+    const rows = await db.all(
+      "SELECT * FROM papers WHERE user_id = ? ORDER BY created_at DESC",
+      req.user.id,
+    );
     return res.json({ papers: rows.map(mapPaperRow) });
   });
 
-  router.post("/papers", (req, res) => {
+  router.post("/papers", async (req, res) => {
     const parsed = createPaperSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: formatZodError(parsed.error) });
@@ -1053,12 +1107,15 @@ export function createDataRouter() {
     const normalizedSubjectId =
       data.subjectId && data.subjectId !== "general" ? data.subjectId : null;
 
-    if (normalizedSubjectId && !ensureUserOwnsSubject(db, req.user.id, normalizedSubjectId)) {
+    if (
+      normalizedSubjectId &&
+      !(await ensureUserOwnsSubject(db, req.user.id, normalizedSubjectId))
+    ) {
       return res.status(404).json({ error: "Subject not found." });
     }
 
     let id = data.id || `paper-${crypto.randomUUID()}`;
-    const existing = db.prepare("SELECT id FROM papers WHERE id = ?").get(id);
+    const existing = await db.get("SELECT id FROM papers WHERE id = ?", id);
     if (existing) {
       id = `paper-${crypto.randomUUID()}`;
     }
@@ -1066,10 +1123,9 @@ export function createDataRouter() {
     const now = new Date().toISOString();
     const uploadedAt = data.uploadedAt || new Date().toLocaleDateString();
 
-    db.prepare(
+    await db.run(
       `INSERT INTO papers (id, user_id, subject_id, name, text, page_count, size, uploaded_at, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
       id,
       req.user.id,
       normalizedSubjectId,
@@ -1081,17 +1137,21 @@ export function createDataRouter() {
       now,
     );
 
-    const created = db
-      .prepare("SELECT * FROM papers WHERE id = ? AND user_id = ?")
-      .get(id, req.user.id);
+    const created = await db.get(
+      "SELECT * FROM papers WHERE id = ? AND user_id = ?",
+      id,
+      req.user.id,
+    );
     return res.status(201).json({ paper: mapPaperRow(created) });
   });
 
-  router.delete("/papers/:id", (req, res) => {
+  router.delete("/papers/:id", async (req, res) => {
     const db = getDb();
-    const result = db
-      .prepare("DELETE FROM papers WHERE id = ? AND user_id = ?")
-      .run(req.params.id, req.user.id);
+    const result = await db.run(
+      "DELETE FROM papers WHERE id = ? AND user_id = ?",
+      req.params.id,
+      req.user.id,
+    );
     if (result.changes === 0) {
       return res.status(404).json({ error: "Paper not found." });
     }

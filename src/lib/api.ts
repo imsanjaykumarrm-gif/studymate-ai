@@ -40,7 +40,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     });
   } catch {
     throw new ApiError(
-      "Could not reach the backend server. Make sure it is running on port 3001 (npm run dev).",
+      "Could not reach the server. Please make sure it is running and try again.",
       0,
     );
   }
@@ -159,6 +159,13 @@ export type HealthResponse = {
   ok: boolean;
   aiConfigured?: boolean;
   model?: string;
+};
+
+export type ChatProvidersResponse = {
+  providers: ChatProvider[];
+  geminiConfigured: boolean;
+  groqConfigured: boolean;
+  ollamaAvailable: boolean;
 };
 
 export type UploadResponse = {
@@ -548,6 +555,10 @@ export function deletePaperApi(paperId: string): Promise<{ ok: boolean; id: stri
 
 export function checkHealth(): Promise<HealthResponse> {
   return requestJson<HealthResponse>("/api/health");
+}
+
+export function getChatProviders(): Promise<ChatProvidersResponse> {
+  return requestJson<ChatProvidersResponse>("/api/chat/providers");
 }
 
 export async function uploadPdf(file: File): Promise<UploadResponse> {
