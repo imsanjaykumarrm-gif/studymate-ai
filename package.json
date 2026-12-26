@@ -22,6 +22,7 @@
     "cross-spawn": "7.1.2"
   },
   "dependencies": {
+    "@fontsource/atkinson-hyperlegible": "^6.0.0",
     "@google/genai": "^3.12.0",
     "@hookform/resolvers": "^5.2.2",
     "@radix-ui/react-accordion": "^1.2.12",

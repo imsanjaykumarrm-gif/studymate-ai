@@ -3,6 +3,7 @@ import { AlertCircle, BookOpenCheck, ListChecks, Loader2, Sparkles } from "lucid
 import { useEffect, useState, type FormEvent } from "react";
 
 import { Logo } from "@/components/logo";
+import { LoginHeroIllustration } from "@/components/study-animations";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -98,38 +99,66 @@ function LoginPage() {
 
   return (
     <div className="grid min-h-screen bg-background lg:grid-cols-2">
-      <div className="relative hidden flex-col justify-between bg-gradient-primary p-12 text-primary-foreground lg:flex">
-        <p className="text-sm font-semibold uppercase tracking-widest opacity-80">
+      <div className="relative hidden flex-col justify-between overflow-hidden bg-gradient-hero p-10 text-hero-foreground lg:flex xl:p-12">
+        {/* Soft slow-drifting ambient background rings */}
+        <div
+          aria-hidden="true"
+          className="study-hero-pattern pointer-events-none absolute inset-0 opacity-60"
+        />
+        <div
+          aria-hidden="true"
+          className="study-bg-drift pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-highlight/15 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="study-bg-drift pointer-events-none absolute -bottom-24 -left-24 h-72 w-72 rounded-full bg-white/10 blur-3xl"
+          style={{ animationDelay: "4s" }}
+        />
+
+        <p className="relative z-10 inline-flex w-fit items-center gap-2 rounded-full bg-white/12 px-3.5 py-1 text-xs font-bold uppercase tracking-widest text-hero-foreground/95">
+          <span className="h-1.5 w-1.5 rounded-full bg-highlight" aria-hidden="true" />
           For school and college students
         </p>
-        <div>
-          <h2 className="max-w-md text-4xl font-extrabold leading-tight">
+
+        <div className="relative z-10 my-auto py-6">
+          <LoginHeroIllustration className="mb-8" />
+          <h2 className="max-w-md text-3xl font-bold leading-tight xl:text-4xl">
             Upload your syllabus. Get a study plan in seconds.
           </h2>
-          <ul className="mt-8 space-y-4">
-            {FEATURES.map((feature) => (
-              <li key={feature.text} className="flex items-center gap-3 text-base font-medium">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-foreground/15">
-                  <feature.icon className="h-4 w-4" />
+          <ul className="mt-7 space-y-3.5">
+            {FEATURES.map((feature, idx) => (
+              <li
+                key={feature.text}
+                className="animate-card-rise flex items-center gap-3 text-base font-normal text-hero-foreground/95"
+                style={{ animationDelay: `${120 + idx * 90}ms` }}
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/14 ring-1 ring-highlight/30">
+                  <feature.icon className="h-4 w-4 text-highlight-soft" />
                 </span>
                 {feature.text}
               </li>
             ))}
           </ul>
         </div>
-        <p className="text-sm opacity-80">Smart Study Material AI</p>
+        <p className="relative z-10 text-sm text-hero-foreground/80">Smart Study Material AI</p>
       </div>
 
-      <div className="relative flex items-center justify-center p-4 sm:p-8">
-        <div className="absolute right-4 top-4">
+      <div className="relative flex flex-col items-center justify-center p-4 sm:p-8">
+        <div className="absolute right-4 top-4 z-10">
           <ThemeToggle />
         </div>
-        <Card className="w-full max-w-md p-6 sm:p-8">
+
+        {/* Compact animated book visual on phones/tablets */}
+        <div className="mb-4 mt-10 w-full max-w-md rounded-2xl bg-gradient-hero px-4 py-3 text-hero-foreground shadow-card lg:hidden">
+          <LoginHeroIllustration variant="compact" />
+        </div>
+
+        <Card className="animate-card-rise w-full max-w-md border-border/90 p-6 sm:p-8">
           <Logo />
-          <h1 className="mt-6 text-2xl font-bold tracking-tight">
+          <h1 className="mt-6 text-2xl font-bold tracking-tight sm:text-3xl">
             {mode === "signup" ? "Create your account" : "Welcome back"}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-1.5 text-sm text-muted-foreground sm:text-base">
             {mode === "signup"
               ? "Sign up to save your subjects, guides, chats and quiz progress."
               : "Log in to continue studying."}
@@ -170,7 +199,7 @@ function LoginPage() {
             </div>
 
             {mode === "signup" ? (
-              <div className="space-y-2">
+              <div className="animate-page-enter space-y-2">
                 <Label htmlFor="confirm-password">Confirm Password</Label>
                 <Input
                   id="confirm-password"
@@ -219,7 +248,7 @@ function LoginPage() {
               type="button"
               disabled={submitting}
               onClick={() => switchMode(mode === "signup" ? "login" : "signup")}
-              className="font-semibold text-accent-foreground underline-offset-4 hover:underline"
+              className="cursor-pointer font-bold text-primary underline-offset-4 hover:underline"
             >
               {mode === "signup" ? "Log in" : "Create account"}
             </button>

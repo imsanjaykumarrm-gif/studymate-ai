@@ -17,11 +17,16 @@ import {
   Star,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { PriorityBadge } from "@/components/priority-badge";
+import {
+  AnimatedTick,
+  BookReadingLoader,
+  EmptyStateIllustration,
+} from "@/components/study-animations";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useStudy } from "@/context/study-context";
@@ -106,12 +111,12 @@ type MaterialTab = "topics" | "guide" | "questions" | "quiz" | "flashcards";
 
 function FileStatusBadge({ generated }: { generated: boolean }) {
   return generated ? (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-semibold text-success">
-      <CheckCircle2 className="h-3 w-3" /> Generated
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[11px] font-bold text-success ring-1 ring-success/20">
+      <AnimatedTick className="h-3.5 w-3.5" /> Generated
     </span>
   ) : (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-semibold text-warning">
-      <Sparkles className="h-3 w-3" /> New
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-highlight/14 px-2 py-0.5 text-[11px] font-bold text-highlight-foreground ring-1 ring-highlight/25">
+      <Sparkles className="h-3 w-3 text-highlight" /> New
     </span>
   );
 }
@@ -135,6 +140,8 @@ function SubjectPage() {
   const textbookInputRef = useRef<HTMLInputElement>(null);
 
   const [uploadingCategory, setUploadingCategory] = useState<SubjectFileCategory | null>(null);
+  const [dragOverCategory, setDragOverCategory] = useState<SubjectFileCategory | null>(null);
+  const [justUploadedIds, setJustUploadedIds] = useState<Set<string>>(() => new Set());
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [uploadErrors, setUploadErrors] = useState<Partial<Record<SubjectFileCategory, string>>>({});
   const [generating, setGenerating] = useState(false);
@@ -158,7 +165,27 @@ function SubjectPage() {
     setStatusMessage("");
     setInfoMessage("");
     setMaterialTab("topics");
+    setDragOverCategory(null);
+    setJustUploadedIds(new Set());
   }, [subjectId]);
+
+  const handleDragEnterOrOver = (category: SubjectFileCategory, event: DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (dragOverCategory !== category) setDragOverCategory(category);
+  };
+
+  const handleDragLeave = (category: SubjectFileCategory, event: DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (dragOverCategory === category) setDragOverCategory(null);
+  };
+
+  const handleDropVisualOnly = (event: DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setDragOverCategory(null);
+  };
 
   useEffect(() => {
     if (!generating) {
@@ -271,6 +298,11 @@ function SubjectPage() {
         }
         try {
           const res = await uploadSubjectFile(subject.id, category, file);
+          setJustUploadedIds((prev) => {
+            const next = new Set(prev);
+            next.add(res.file.id);
+            return next;
+          });
           toast.success(`Uploaded ${res.file.fileName}`);
         } catch (err) {
           const msg = errorMessage(err, `Could not read ${file.name}. Please try another PDF.`);
@@ -372,15 +404,24 @@ function SubjectPage() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         {/* 1. Syllabus (single PDF) */}
-        <Card className="flex flex-col p-5">
+        <Card
+          onDragEnter={(e) => handleDragEnterOrOver("syllabus", e)}
+          onDragOver={(e) => handleDragEnterOrOver("syllabus", e)}
+          onDragLeave={(e) => handleDragLeave("syllabus", e)}
+          onDrop={handleDropVisualOnly}
+          className={cn(
+            "animate-card-rise flex flex-col p-5 transition-[border-color,box-shadow,transform] duration-200",
+            dragOverCategory === "syllabus" && "scale-[1.01] border-primary ring-2 ring-primary/30 shadow-card-hover",
+          )}
+        >
           <div className="flex items-start justify-between gap-2">
             <div>
               <h2 className="font-bold">Syllabus</h2>
               <p className="text-xs text-muted-foreground">Upload 1 PDF</p>
             </div>
             {hasSyllabus ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2.5 py-0.5 text-xs font-semibold text-success">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Uploaded
+              <span className="animate-gentle-pop inline-flex items-center gap-1 rounded-full bg-success/12 px-2.5 py-0.5 text-xs font-bold text-success ring-1 ring-success/20">
+                <AnimatedTick className="h-3.5 w-3.5" /> Uploaded
               </span>
             ) : null}
           </div>
@@ -410,6 +451,7 @@ function SubjectPage() {
                 aria-pressed={selectedFileId === syllabusFile.id}
                 className={cn(
                   "cursor-pointer rounded-xl border bg-muted/40 p-3.5 transition-colors hover:border-primary/60",
+                  justUploadedIds.has(syllabusFile.id) && "animate-paper-fly-in",
                   selectedFileId === syllabusFile.id && "border-primary bg-accent/40 ring-1 ring-primary/30",
                 )}
               >
@@ -503,12 +545,15 @@ function SubjectPage() {
                 type="button"
                 disabled={busy}
                 onClick={() => syllabusInputRef.current?.click()}
-                className="flex flex-1 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/40 px-4 py-7 text-center transition-colors hover:border-primary hover:bg-accent disabled:opacity-60"
+                className={cn(
+                  "group/drop flex flex-1 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/40 px-4 py-7 text-center transition-[border-color,background-color,transform] duration-200 hover:border-primary hover:bg-accent disabled:opacity-60",
+                  dragOverCategory === "syllabus" && "scale-[1.01] border-primary bg-accent",
+                )}
               >
                 {uploadingCategory === "syllabus" ? (
                   <Loader2 className="h-5 w-5 animate-spin text-primary" />
                 ) : (
-                  <FileUp className="h-5 w-5 text-accent-foreground" />
+                  <FileUp className="h-6 w-6 text-primary transition-transform duration-200 group-hover/drop:-translate-y-1" />
                 )}
                 <span className="text-sm font-semibold">
                   {uploadingCategory === "syllabus" ? "Uploading…" : "Upload Syllabus PDF"}
@@ -548,7 +593,17 @@ function SubjectPage() {
         </Card>
 
         {/* 2. Notes (multiple PDFs) */}
-        <Card className="flex flex-col p-5">
+        <Card
+          style={{ animationDelay: "70ms" }}
+          onDragEnter={(e) => handleDragEnterOrOver("notes", e)}
+          onDragOver={(e) => handleDragEnterOrOver("notes", e)}
+          onDragLeave={(e) => handleDragLeave("notes", e)}
+          onDrop={handleDropVisualOnly}
+          className={cn(
+            "animate-card-rise flex flex-col p-5 transition-[border-color,box-shadow,transform] duration-200",
+            dragOverCategory === "notes" && "scale-[1.01] border-primary ring-2 ring-primary/30 shadow-card-hover",
+          )}
+        >
           <div className="flex items-start justify-between gap-2">
             <div>
               <h2 className="font-bold">Notes</h2>
@@ -590,12 +645,15 @@ function SubjectPage() {
                 type="button"
                 disabled={busy}
                 onClick={() => notesInputRef.current?.click()}
-                className="flex flex-1 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/40 px-4 py-7 text-center transition-colors hover:border-primary hover:bg-accent disabled:opacity-60"
+                className={cn(
+                  "group/drop flex flex-1 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/40 px-4 py-7 text-center transition-[border-color,background-color,transform] duration-200 hover:border-primary hover:bg-accent disabled:opacity-60",
+                  dragOverCategory === "notes" && "scale-[1.01] border-primary bg-accent",
+                )}
               >
                 {uploadingCategory === "notes" ? (
                   <Loader2 className="h-5 w-5 animate-spin text-primary" />
                 ) : (
-                  <FileUp className="h-5 w-5 text-accent-foreground" />
+                  <FileUp className="h-6 w-6 text-primary transition-transform duration-200 group-hover/drop:-translate-y-1" />
                 )}
                 <span className="text-sm font-semibold">
                   {uploadingCategory === "notes" ? "Uploading…" : "Upload Notes PDFs"}
@@ -621,6 +679,7 @@ function SubjectPage() {
                     aria-pressed={selectedFileId === file.id}
                     className={cn(
                       "flex cursor-pointer items-center justify-between gap-2 rounded-xl border bg-muted/40 px-3 py-2.5 transition-colors hover:border-primary/60",
+                      justUploadedIds.has(file.id) && "animate-paper-fly-in",
                       selectedFileId === file.id &&
                         "border-primary bg-accent/40 ring-1 ring-primary/30",
                     )}
@@ -696,15 +755,25 @@ function SubjectPage() {
         </Card>
 
         {/* 3. Textbook (single PDF) */}
-        <Card className="flex flex-col p-5">
+        <Card
+          style={{ animationDelay: "140ms" }}
+          onDragEnter={(e) => handleDragEnterOrOver("textbook", e)}
+          onDragOver={(e) => handleDragEnterOrOver("textbook", e)}
+          onDragLeave={(e) => handleDragLeave("textbook", e)}
+          onDrop={handleDropVisualOnly}
+          className={cn(
+            "animate-card-rise flex flex-col p-5 transition-[border-color,box-shadow,transform] duration-200",
+            dragOverCategory === "textbook" && "scale-[1.01] border-primary ring-2 ring-primary/30 shadow-card-hover",
+          )}
+        >
           <div className="flex items-start justify-between gap-2">
             <div>
               <h2 className="font-bold">Textbook</h2>
               <p className="text-xs text-muted-foreground">Upload 1 PDF</p>
             </div>
             {textbookFile ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2.5 py-0.5 text-xs font-semibold text-success">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Uploaded
+              <span className="animate-gentle-pop inline-flex items-center gap-1 rounded-full bg-success/12 px-2.5 py-0.5 text-xs font-bold text-success ring-1 ring-success/20">
+                <AnimatedTick className="h-3.5 w-3.5" /> Uploaded
               </span>
             ) : null}
           </div>
@@ -734,6 +803,7 @@ function SubjectPage() {
                 aria-pressed={selectedFileId === textbookFile.id}
                 className={cn(
                   "cursor-pointer rounded-xl border bg-muted/40 p-3.5 transition-colors hover:border-primary/60",
+                  justUploadedIds.has(textbookFile.id) && "animate-paper-fly-in",
                   selectedFileId === textbookFile.id &&
                     "border-primary bg-accent/40 ring-1 ring-primary/30",
                 )}
@@ -782,12 +852,15 @@ function SubjectPage() {
                 type="button"
                 disabled={busy}
                 onClick={() => textbookInputRef.current?.click()}
-                className="flex flex-1 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/40 px-4 py-7 text-center transition-colors hover:border-primary hover:bg-accent disabled:opacity-60"
+                className={cn(
+                  "group/drop flex flex-1 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/40 px-4 py-7 text-center transition-[border-color,background-color,transform] duration-200 hover:border-primary hover:bg-accent disabled:opacity-60",
+                  dragOverCategory === "textbook" && "scale-[1.01] border-primary bg-accent",
+                )}
               >
                 {uploadingCategory === "textbook" ? (
                   <Loader2 className="h-5 w-5 animate-spin text-primary" />
                 ) : (
-                  <FileUp className="h-5 w-5 text-accent-foreground" />
+                  <FileUp className="h-6 w-6 text-primary transition-transform duration-200 group-hover/drop:-translate-y-1" />
                 )}
                 <span className="text-sm font-semibold">
                   {uploadingCategory === "textbook" ? "Uploading…" : "Upload Textbook PDF"}
@@ -859,11 +932,18 @@ function SubjectPage() {
           </Button>
         </div>
 
-        {generating && totalChars > 12000 ? (
-          <p className="mt-3 text-xs text-muted-foreground">
-            Large new file detected — we&apos;re reading every section so nothing important is
-            missed. Already-generated files are reused without regenerating.
-          </p>
+        {generating ? (
+          <div className="animate-fade-in mt-5 rounded-xl border border-primary/20 bg-muted/40 px-4 py-5">
+            <BookReadingLoader
+              compact
+              title={GENERATE_STEPS[progressStep] ?? "Reading your uploaded files..."}
+              subtitle={
+                totalChars > 12000
+                  ? "Large new file detected — we're reading every section so nothing important is missed. Already-generated files are reused without regenerating."
+                  : "Turning your uploaded PDFs into topics, a study guide, quiz questions, and flashcards."
+              }
+            />
+          </div>
         ) : null}
 
         {shortContentWarning ? (
@@ -899,8 +979,8 @@ function SubjectPage() {
         ) : null}
 
         {statusMessage ? (
-          <p className="mt-4 flex items-center gap-2 rounded-xl bg-success/10 px-3.5 py-2.5 text-sm font-semibold text-success">
-            <CheckCircle2 className="h-4 w-4 shrink-0" /> {statusMessage}
+          <p className="animate-gentle-pop mt-4 flex items-center gap-2 rounded-xl bg-success/10 px-3.5 py-2.5 text-sm font-semibold text-success ring-1 ring-success/20">
+            <AnimatedTick className="h-4 w-4 shrink-0" /> {statusMessage}
           </p>
         ) : null}
       </Card>
@@ -970,8 +1050,8 @@ function SubjectPage() {
           </div>
 
           {selectedFile && !selectedFile.isGenerated ? (
-            <Card className="p-6 text-center">
-              <Sparkles className="mx-auto h-7 w-7 text-warning" />
+            <Card className="animate-card-rise p-6 text-center">
+              <EmptyStateIllustration variant="sparkles" className="mb-1" />
               <p className="mt-2 font-bold">{selectedFile.fileName} is still New</p>
               <p className="mt-1 text-sm text-muted-foreground">
                 Click &ldquo;Generate Study Material&rdquo; above to generate topics, a study guide,
@@ -1029,7 +1109,7 @@ function SubjectPage() {
                 ))}
               </div>
 
-              <div className="mt-4 max-h-96 space-y-2.5 overflow-y-auto pr-1">
+              <div key={materialTab} className="animate-fade-in mt-4 max-h-96 space-y-2.5 overflow-y-auto pr-1">
                 {materialTab === "topics" ? (
                   activeTopics.length === 0 ? (
                     <p className="text-sm text-muted-foreground">No topics saved yet.</p>
@@ -1140,17 +1220,18 @@ function SubjectPage() {
             ) : null}
           </h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {STUDY_TOOLS.map((tool) => (
+            {STUDY_TOOLS.map((tool, idx) => (
               <Link
                 key={tool.to}
                 to={tool.to}
                 onClick={() => setCurrentSubjectId(subject.id)}
+                style={{ animationDelay: `${Math.min(idx * 50, 260)}ms` }}
                 className={cn(
-                  "flex items-center gap-3.5 rounded-2xl border bg-card p-4 shadow-card transition-all",
-                  "hover:border-primary/60 hover:bg-accent/40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+                  "group/tool study-card-lift animate-card-rise flex items-center gap-3.5 rounded-2xl border bg-card p-4 shadow-card",
+                  "hover:border-primary/55 hover:bg-accent/35 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
                 )}
               >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-primary ring-1 ring-primary/15 transition-transform duration-200 group-hover/tool:scale-105 group-hover/tool:-rotate-3">
                   <tool.icon className="h-5 w-5" />
                 </span>
                 <div className="min-w-0">

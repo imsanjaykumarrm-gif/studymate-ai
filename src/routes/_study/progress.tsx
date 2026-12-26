@@ -4,6 +4,12 @@ import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "rec
 import { EmptySubjectState } from "@/components/empty-subject";
 import { PageHeader } from "@/components/page-header";
 import { PriorityBadge } from "@/components/priority-badge";
+import {
+  CountUp,
+  EmptyStateIllustration,
+  usePrefersReducedMotion,
+} from "@/components/study-animations";
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -39,11 +45,14 @@ function shortName(name: string) {
   return words.length > 1 ? words.map((word) => word.charAt(0).toUpperCase()).join("") : name;
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({ label, value, delay = 0 }: { label: string; value: ReactNode; delay?: number }) {
   return (
-    <Card className="p-5">
+    <Card
+      style={{ animationDelay: `${delay}ms` }}
+      className="study-card-lift animate-card-rise p-5"
+    >
       <p className="text-sm font-medium text-muted-foreground">{label}</p>
-      <p className="mt-1 text-3xl font-extrabold">{value}</p>
+      <p className="mt-1.5 text-3xl font-bold text-foreground">{value}</p>
     </Card>
   );
 }
@@ -84,6 +93,7 @@ function computeWeakTopics(attempts: QuizAttempt[]): WeakTopicRow[] {
 
 function ProgressPage() {
   const { subjects, currentSubject, completed, quizAttempts, quizScores } = useStudy();
+  const reducedMotion = usePrefersReducedMotion();
 
   if (!currentSubject) {
     return (
@@ -126,13 +136,25 @@ function ProgressPage() {
       <PageHeader title="Progress" description={`How you are doing in ${currentSubject.name}.`} />
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <Stat label="Topics completed" value={`${currentDone} / ${currentTopics.length}`} />
-        <Stat label="Average quiz score" value={scores.length ? `${average}%` : "No quizzes yet"} />
-        <Stat label="Quizzes taken" value={String(scores.length)} />
+        <Stat
+          label="Topics completed"
+          delay={0}
+          value={
+            <>
+              <CountUp value={currentDone} /> / {currentTopics.length}
+            </>
+          }
+        />
+        <Stat
+          label="Average quiz score"
+          delay={70}
+          value={scores.length ? <CountUp value={average} suffix="%" /> : "No quizzes yet"}
+        />
+        <Stat label="Quizzes taken" delay={140} value={<CountUp value={scores.length} />} />
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <Card className="p-5">
+        <Card style={{ animationDelay: "180ms" }} className="animate-card-rise p-5">
           <h2 className="font-bold">Topics completed</h2>
           <p className="text-sm text-muted-foreground">Across all your subjects</p>
           <ChartContainer config={topicsConfig} className="mt-4 h-64 w-full">
@@ -147,24 +169,31 @@ function ProgressPage() {
                 stackId="a"
                 fill="var(--color-completed)"
                 radius={[0, 0, 6, 6]}
+                isAnimationActive={!reducedMotion}
+                animationDuration={700}
               />
               <Bar
                 dataKey="remaining"
                 stackId="a"
                 fill="var(--color-remaining)"
                 radius={[6, 6, 0, 0]}
+                isAnimationActive={!reducedMotion}
+                animationDuration={700}
               />
             </BarChart>
           </ChartContainer>
         </Card>
 
-        <Card className="p-5">
+        <Card style={{ animationDelay: "230ms" }} className="animate-card-rise p-5">
           <h2 className="font-bold">Quiz scores</h2>
           <p className="text-sm text-muted-foreground">Each attempt in {currentSubject.name}</p>
           {scoreData.length === 0 ? (
-            <p className="mt-10 text-center text-sm text-muted-foreground">
-              Take a quiz to see your scores here.
-            </p>
+            <div className="mt-6 flex flex-col items-center text-center">
+              <EmptyStateIllustration variant="quiz" />
+              <p className="mt-2 text-sm text-muted-foreground">
+                Take a quiz to see your scores here.
+              </p>
+            </div>
           ) : (
             <ChartContainer config={scoreConfig} className="mt-4 h-64 w-full">
               <LineChart
@@ -181,14 +210,16 @@ function ProgressPage() {
                   dataKey="score"
                   stroke="var(--color-score)"
                   strokeWidth={3}
-                  dot={{ r: 4, fill: "var(--color-score)" }}
+                  dot={{ r: 4.5, fill: "var(--chart-4)", stroke: "var(--card)", strokeWidth: 2 }}
+                  isAnimationActive={!reducedMotion}
+                  animationDuration={800}
                 />
               </LineChart>
             </ChartContainer>
           )}
         </Card>
 
-        <Card className="p-5">
+        <Card style={{ animationDelay: "280ms" }} className="animate-card-rise p-5">
           <h2 className="font-bold">Weak topics</h2>
           <p className="text-sm text-muted-foreground">
             Topics below 70% accuracy from your quiz attempts.
@@ -228,7 +259,7 @@ function ProgressPage() {
           )}
         </Card>
 
-        <Card className="p-5">
+        <Card style={{ animationDelay: "330ms" }} className="animate-card-rise p-5">
           <h2 className="font-bold">High-priority topics to finish</h2>
           <p className="text-sm text-muted-foreground">Focus on these next for maximum marks.</p>
           {remainingHigh.length === 0 ? (

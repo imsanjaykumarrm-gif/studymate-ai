@@ -1,4 +1,4 @@
-import { Link, Outlet, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, Outlet, createFileRoute, useNavigate, useRouterState } from "@tanstack/react-router";
 import { Loader2, LogOut, UserRound } from "lucide-react";
 import { useEffect } from "react";
 
@@ -37,6 +37,7 @@ function initials(name: string) {
 
 function StudyLayout() {
   const navigate = useNavigate();
+  const pathname = useRouterState({ select: (router) => router.location.pathname });
   const {
     authChecked,
     user,
@@ -72,10 +73,10 @@ function StudyLayout() {
       <div className="flex min-h-screen w-full bg-background">
         <AppSidebar />
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b bg-card/90 px-3 backdrop-blur sm:gap-3 sm:px-5">
+          <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b bg-card/90 px-3 backdrop-blur-md sm:gap-3 sm:px-5">
             <SidebarTrigger className="shrink-0 text-foreground" />
             <div className="min-w-0 flex-1">
-              <p className="hidden text-[11px] font-semibold uppercase tracking-wide text-muted-foreground sm:block">
+              <p className="hidden text-[11px] font-bold uppercase tracking-wider text-muted-foreground sm:block">
                 Current subject
               </p>
               {currentSubject ? (
@@ -104,9 +105,9 @@ function StudyLayout() {
             <DropdownMenu>
               <DropdownMenuTrigger
                 aria-label="Account menu"
-                className="flex shrink-0 items-center gap-2 rounded-full border bg-card py-1 pl-1 pr-1 outline-hidden focus-visible:ring-2 focus-visible:ring-ring sm:pr-3"
+                className="flex shrink-0 cursor-pointer items-center gap-2 rounded-full border bg-card py-1 pl-1 pr-1 outline-hidden transition-[background-color,border-color,transform] duration-150 hover:border-primary/40 hover:bg-accent/60 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring sm:pr-3"
               >
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-primary text-xs font-bold text-primary-foreground">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground ring-2 ring-highlight/25">
                   {initials(profile.name) || "S"}
                 </span>
                 <span
@@ -144,7 +145,9 @@ function StudyLayout() {
             </DropdownMenu>
           </header>
           <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6 lg:p-8">
-            <Outlet />
+            <div key={pathname} className="animate-page-enter">
+              <Outlet />
+            </div>
           </main>
         </div>
       </div>

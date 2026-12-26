@@ -1,20 +1,23 @@
 import { createFileRoute } from "@tanstack/react-router";
 import {
   AlertCircle,
-  CheckCircle2,
   Clock,
   HelpCircle,
   Lightbulb,
   Loader2,
   Sparkles,
-  XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { EmptySubjectState } from "@/components/empty-subject";
 import { PageHeader } from "@/components/page-header";
 import { PriorityBadge } from "@/components/priority-badge";
+import {
+  AnimatedTick,
+  CelebrationBurst,
+  ScrollReveal,
+} from "@/components/study-animations";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -180,11 +183,11 @@ function TopicCheckBlock({
                     disabled={isSubmitting || Boolean(feedback?.correct)}
                     onClick={() => void handleSelectOption(question, optIdx)}
                     className={cn(
-                      "flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-80",
-                      isCorrectSelected && "border-success bg-success/10 text-success",
-                      isWrongSelected && "border-destructive bg-destructive/10 text-destructive",
-                      showCorrectAnswer && "border-success/60 bg-success/5 text-success",
-                      !isSelected && !showCorrectAnswer && "bg-background hover:bg-accent/60",
+                      "flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98] outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-80",
+                      isCorrectSelected && "animate-gentle-pop border-success bg-success/12 text-success",
+                      isWrongSelected && "animate-soft-nudge border-highlight/60 bg-highlight/12 text-highlight-foreground",
+                      showCorrectAnswer && "border-success/60 bg-success/8 text-success",
+                      !isSelected && !showCorrectAnswer && "bg-background hover:border-primary/40 hover:bg-accent/60",
                     )}
                   >
                     <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold">
@@ -200,19 +203,19 @@ function TopicCheckBlock({
               <div
                 role="status"
                 className={cn(
-                  "mt-2.5 flex items-start gap-2 rounded-lg px-3 py-2 text-xs font-medium",
+                  "animate-fade-in mt-2.5 flex items-start gap-2 rounded-lg px-3 py-2 text-xs font-medium",
                   feedback.correct
-                    ? "bg-success/10 text-success"
-                    : "bg-destructive/10 text-destructive",
+                    ? "bg-success/12 text-success ring-1 ring-success/20"
+                    : "bg-highlight/12 text-highlight-foreground ring-1 ring-highlight/25",
                 )}
               >
                 {feedback.correct ? (
-                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <AnimatedTick className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 ) : (
-                  <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-highlight" />
                 )}
                 <div>
-                  <p className="font-semibold">
+                  <p className="font-bold">
                     {feedback.correct
                       ? feedback.newlyCompleted
                         ? "Topic completed"
@@ -220,7 +223,7 @@ function TopicCheckBlock({
                       : "Incorrect — try another option or the other question."}
                   </p>
                   {feedback.explanation ? (
-                    <p className="mt-0.5 text-foreground/80">{feedback.explanation}</p>
+                    <p className="mt-0.5 text-foreground/85">{feedback.explanation}</p>
                   ) : null}
                 </div>
               </div>
@@ -234,6 +237,49 @@ function TopicCheckBlock({
 
 function StudyGuidePage() {
   const { currentSubject, completed, activeFileIdBySubject, setActiveFileId } = useStudy();
+  const prevDoneRef = useRef<Set<string>>(new Set());
+  const hydratedSubjectRef = useRef<string | null>(null);
+  const [celebratingIds, setCelebratingIds] = useState<Set<string>>(() => new Set());
+
+  const activeSubjectId = currentSubject?.id ?? null;
+  const completedKey = activeSubjectId ? (completed[activeSubjectId] ?? []).join(",") : "";
+
+  useEffect(() => {
+    if (!activeSubjectId) return;
+    const ids = completedKey ? completedKey.split(",") : [];
+    const currentSet = new Set(ids);
+
+    // On first visit/switch to a subject, record existing completed IDs without bursting them all
+    if (hydratedSubjectRef.current !== activeSubjectId) {
+      hydratedSubjectRef.current = activeSubjectId;
+      prevDoneRef.current = currentSet;
+      return;
+    }
+
+    const newlyAdded: string[] = [];
+    currentSet.forEach((id) => {
+      if (!prevDoneRef.current.has(id)) newlyAdded.push(id);
+    });
+    prevDoneRef.current = currentSet;
+
+    if (newlyAdded.length === 0) return;
+
+    setCelebratingIds((prev) => {
+      const next = new Set(prev);
+      newlyAdded.forEach((id) => next.add(id));
+      return next;
+    });
+
+    const timer = window.setTimeout(() => {
+      setCelebratingIds((prev) => {
+        const next = new Set(prev);
+        newlyAdded.forEach((id) => next.delete(id));
+        return next;
+      });
+    }, 1000);
+
+    return () => window.clearTimeout(timer);
+  }, [activeSubjectId, completedKey]);
 
   const activeFileId = currentSubject ? (activeFileIdBySubject[currentSubject.id] ?? null) : null;
   const activeFile =
@@ -314,64 +360,85 @@ function StudyGuidePage() {
       <ol className="space-y-4">
         {guideItems.map((item, i) => {
           const checked = doneIds.includes(item.topicId);
+          const celebrating = celebratingIds.has(item.topicId);
           return (
             <li key={item.topicId}>
-              <Card className={cn("p-5", checked && "border-success/40 bg-muted/40")}>
-                <div className="flex items-start justify-between gap-3">
-                  <h2 className="min-w-0 font-bold leading-snug">
-                    <span className="text-muted-foreground">{i + 1}.</span> {item.title}
-                  </h2>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {item.estimatedTime ? (
-                      <span className="hidden items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground sm:flex">
-                        <Clock className="h-3 w-3" /> {item.estimatedTime}
-                      </span>
-                    ) : null}
-                    <PriorityBadge priority={item.priority} />
-                  </div>
-                </div>
-                {item.reason ? (
-                  <p className="mt-2 text-xs font-medium text-accent-foreground">{item.reason}</p>
-                ) : null}
-                <p className="mt-2 text-sm text-muted-foreground">{item.summary}</p>
-                {item.points.length > 0 ? (
-                  <ul className="mt-3 list-disc space-y-1 pl-5 text-sm">
-                    {item.points.map((point) => (
-                      <li key={point}>{point}</li>
-                    ))}
-                  </ul>
-                ) : null}
-                {item.tips ? (
-                  <p className="mt-3 flex items-start gap-2 rounded-xl bg-accent/60 px-3 py-2 text-xs text-accent-foreground">
-                    <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>{item.tips}</span>
-                  </p>
-                ) : null}
-
-                <TopicCheckBlock
-                  subjectId={currentSubject.id}
-                  fileId={activeFile?.id ?? null}
-                  topic={item}
-                  completed={checked}
-                />
-
-                <div
-                  className="mt-4 flex w-fit select-none items-center gap-2 text-sm font-semibold"
-                  aria-live="polite"
+              <ScrollReveal delay={(i % 4) * 55}>
+                <Card
+                  className={cn(
+                    "p-5 transition-[border-color,background-color,box-shadow] duration-300",
+                    checked && "border-success/45 bg-success/[0.04]",
+                  )}
                 >
-                  <Checkbox
-                    checked={checked}
-                    disabled
-                    aria-disabled="true"
-                    tabIndex={-1}
-                    aria-label={`Completed: ${item.title}`}
-                    className="pointer-events-none cursor-default disabled:opacity-100"
+                  <div className="flex items-start justify-between gap-3">
+                    <h2 className="min-w-0 font-bold leading-snug">
+                      <span className="text-muted-foreground">{i + 1}.</span> {item.title}
+                    </h2>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {item.estimatedTime ? (
+                        <span className="hidden items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground sm:flex">
+                          <Clock className="h-3 w-3" /> {item.estimatedTime}
+                        </span>
+                      ) : null}
+                      <PriorityBadge priority={item.priority} />
+                    </div>
+                  </div>
+                  {item.reason ? (
+                    <p className="mt-2 text-xs font-medium text-accent-foreground">{item.reason}</p>
+                  ) : null}
+                  <p className="mt-2 text-sm text-muted-foreground">{item.summary}</p>
+                  {item.points.length > 0 ? (
+                    <ul className="mt-3 list-disc space-y-1 pl-5 text-sm">
+                      {item.points.map((point) => (
+                        <li key={point}>{point}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {item.tips ? (
+                    <p className="mt-3 flex items-start gap-2 rounded-xl bg-accent/65 px-3 py-2 text-xs text-accent-foreground">
+                      <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-highlight" />
+                      <span>{item.tips}</span>
+                    </p>
+                  ) : null}
+
+                  <TopicCheckBlock
+                    subjectId={currentSubject.id}
+                    fileId={activeFile?.id ?? null}
+                    topic={item}
+                    completed={checked}
                   />
-                  <span className={cn(checked ? "text-success" : "text-muted-foreground")}>
-                    {checked ? "Completed" : "Completed (auto-marked when you answer correctly)"}
-                  </span>
-                </div>
-              </Card>
+
+                  <div
+                    className="relative mt-4 flex w-fit select-none items-center gap-2 text-sm font-semibold"
+                    aria-live="polite"
+                  >
+                    <CelebrationBurst active={celebrating} />
+                    <Checkbox
+                      checked={checked}
+                      disabled
+                      aria-disabled="true"
+                      tabIndex={-1}
+                      aria-label={`Completed: ${item.title}`}
+                      className="pointer-events-none cursor-default disabled:opacity-100"
+                    />
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5",
+                        checked ? "animate-gentle-pop font-bold text-success" : "text-muted-foreground",
+                      )}
+                    >
+                      {checked ? (
+                        <>
+                          Completed
+                          <AnimatedTick className="h-4 w-4 text-success" />
+                        </>
+                      ) : (
+                        "Completed (auto-marked when you answer correctly)"
+                      )}
+                    </span>
+                  </div>
+                </Card>
+              </ScrollReveal>
             </li>
           );
         })}

@@ -1,10 +1,16 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { AlertCircle, CheckCircle2, Loader2, RotateCcw, Sparkles, XCircle } from "lucide-react";
+import { AlertCircle, Lightbulb, RotateCcw, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
 import { EmptySubjectState } from "@/components/empty-subject";
 import { PageHeader } from "@/components/page-header";
+import {
+  AnimatedTick,
+  BookReadingLoader,
+  CountUp,
+  EmptyStateIllustration,
+} from "@/components/study-animations";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -141,23 +147,20 @@ function QuizRunner({
 
   if (loading) {
     return (
-      <Card className="mx-auto flex max-w-2xl flex-col items-center justify-center p-10 text-center">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <p className="mt-4 font-bold">Generating your quiz…</p>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Creating multiple-choice questions from your {subject.name} syllabus.
-        </p>
+      <Card className="animate-card-rise mx-auto flex max-w-2xl flex-col items-center justify-center p-10 text-center">
+        <BookReadingLoader
+          title="Generating your quiz…"
+          subtitle={`Creating multiple-choice questions from your ${subject.name} syllabus.`}
+        />
       </Card>
     );
   }
 
   if (questions.length === 0) {
     return (
-      <Card className="mx-auto flex max-w-2xl flex-col items-center justify-center p-8 text-center sm:p-10">
-        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
-          <Sparkles className="h-6 w-6" />
-        </span>
-        <h2 className="mt-4 text-lg font-bold">Ready to test yourself?</h2>
+      <Card className="animate-card-rise mx-auto flex max-w-2xl flex-col items-center justify-center border-dashed border-primary/25 p-8 text-center sm:p-10">
+        <EmptyStateIllustration variant="quiz" />
+        <h2 className="mt-4 text-xl font-bold">Ready to test yourself?</h2>
         <p className="mt-1 max-w-md text-sm text-muted-foreground">
           Generate a fresh set of multiple-choice questions based on your {subject.name} topics.
         </p>
@@ -182,25 +185,33 @@ function QuizRunner({
   const result = scoreQuiz(questions, answers);
 
   if (finished) {
+    const encouragingNote =
+      result.percent >= 80
+        ? "Strong work! You have a solid grasp of this material."
+        : result.percent >= 50
+          ? "Good progress! A quick review of the highlighted notes below will help lock it in."
+          : "Great first run — every attempt helps it stick. Review the notes below and try again anytime.";
+
     return (
-      <div className="space-y-6">
+      <div className="animate-page-enter space-y-6">
         <Card className="p-6 text-center sm:p-8">
           <p className="text-sm font-semibold text-muted-foreground">Your score</p>
           <p
-            className="mt-2 text-6xl font-extrabold text-accent-foreground"
+            className="animate-gentle-pop mt-2 text-6xl font-bold text-primary"
             data-testid="quiz-score"
           >
-            {result.percent}%
+            <CountUp value={result.percent} suffix="%" />
           </p>
-          <p className="mt-2 text-sm font-medium">
+          <p className="mt-2 text-sm font-semibold">
             {result.correct} of {result.total} correct
           </p>
+          <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">{encouragingNote}</p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
             <Button onClick={restart}>
               <RotateCcw className="h-4 w-4" /> Retake quiz
             </Button>
             <Button variant="secondary" onClick={() => void handleGenerate()}>
-              <Sparkles className="h-4 w-4" /> New AI quiz
+              <Sparkles className="h-4 w-4 text-highlight" /> New AI quiz
             </Button>
             <Button asChild variant="outline">
               <Link to="/study-guide">Revise in Study Guide</Link>
@@ -212,18 +223,25 @@ function QuizRunner({
             const correct = answers[i] === question.answer;
             const chosen = answers[i];
             return (
-              <Card key={question.id} className="p-4">
-                <p className="flex items-start gap-2 font-semibold">
+              <Card
+                key={question.id}
+                style={{ animationDelay: `${Math.min(i * 55, 320)}ms` }}
+                className={cn(
+                  "animate-card-rise p-4",
+                  correct ? "border-success/40 bg-success/[0.03]" : "border-highlight/40 bg-highlight/[0.04]",
+                )}
+              >
+                <p className="flex items-start gap-2.5 font-semibold">
                   {correct ? (
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+                    <AnimatedTick className="mt-0.5 h-5 w-5 shrink-0 text-success" />
                   ) : (
-                    <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                    <Lightbulb className="mt-0.5 h-5 w-5 shrink-0 text-highlight" />
                   )}
                   <span className="min-w-0">{question.question}</span>
                 </p>
-                <p className="mt-2 pl-6 text-sm text-muted-foreground">
+                <p className="mt-2 pl-7 text-sm text-muted-foreground">
                   {correct ? "Correct: " : "Correct answer: "}
-                  <span className="font-semibold text-foreground">
+                  <span className="font-bold text-foreground">
                     {question.options[question.answer]}
                   </span>
                   {!correct && chosen !== null && chosen !== undefined
@@ -231,7 +249,7 @@ function QuizRunner({
                     : ""}
                 </p>
                 {question.explanation ? (
-                  <p className="mt-1.5 pl-6 text-xs text-muted-foreground">
+                  <p className="mt-1.5 pl-7 text-xs text-muted-foreground">
                     {question.explanation}
                   </p>
                 ) : null}
@@ -262,7 +280,7 @@ function QuizRunner({
           <span>{error}</span>
         </p>
       ) : null}
-      <Card className="p-5 sm:p-7">
+      <Card key={current.id} className="animate-page-enter p-5 sm:p-7">
         <div className="flex items-center justify-between gap-3 text-sm font-semibold text-muted-foreground">
           <span>
             Question {index + 1} of {questions.length}
@@ -270,11 +288,11 @@ function QuizRunner({
           <span className="truncate">{current.topicTitle}</span>
         </div>
         <Progress
-          className="mt-3"
+          className="mt-3 h-2.5"
           value={((index + 1) / questions.length) * 100}
           aria-label="Quiz progress"
         />
-        <h2 className="mt-6 text-lg font-bold leading-snug">{current.question}</h2>
+        <h2 className="mt-6 text-lg font-bold leading-snug sm:text-xl">{current.question}</h2>
         <div className="mt-4 space-y-2.5" role="radiogroup" aria-label="Answer options">
           {current.options.map((option, i) => (
             <button
@@ -286,15 +304,15 @@ function QuizRunner({
                 setAnswers((prev) => prev.map((value, j) => (j === index ? i : value)))
               }
               className={cn(
-                "flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm font-medium outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                "flex w-full cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm font-medium outline-hidden transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-ring",
                 picked === i
-                  ? "border-primary bg-accent text-accent-foreground"
-                  : "bg-card hover:bg-accent/60",
+                  ? "animate-gentle-pop border-primary bg-accent text-accent-foreground ring-1 ring-primary/25"
+                  : "bg-card hover:border-primary/40 hover:bg-accent/60",
               )}
             >
               <span
                 className={cn(
-                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-bold",
+                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-bold transition-colors duration-150",
                   picked === i && "border-primary bg-primary text-primary-foreground",
                 )}
               >

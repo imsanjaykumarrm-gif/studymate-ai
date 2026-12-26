@@ -1,35 +1,16 @@
 /*
  * Tailwind v4 entry: config lives here, with no tailwind.config.js or PostCSS plugin.
- * - Keep every @import in this top block, above @theme and the rest of the file. Install an
- *   npm package before @importing its CSS. Never @import a remote URL (web fonts, CDN CSS): the
- *   build resolves @import from the filesystem. Load those with a <link> in the head() of
- *   src/routes/__root.tsx and name the family in a --font-* token in @theme inline below.
+ * Keep every @import in this top block, above @theme and the rest of the file.
  */
+@import "@fontsource/atkinson-hyperlegible/400.css";
+@import "@fontsource/atkinson-hyperlegible/400-italic.css";
+@import "@fontsource/atkinson-hyperlegible/700.css";
+@import "@fontsource/atkinson-hyperlegible/700-italic.css";
 @import "tailwindcss" source(none);
 @source "../src";
 @import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
-
-/*
- * Design system definition.
- *
- * The design lives in this file: oklch color tokens on the shadcn variables
- * (--background, --foreground, --primary, --secondary, --muted, --accent, ...) plus
- * new tokens as needed, font tokens, and custom styles and animations.
- * --popover colours dropdown, select, menu and popover panels and follows --card;
- * --accent colours their highlighted item.
- *
- * The @theme inline block maps CSS custom properties to Tailwind utility
- * classes (e.g. --color-primary -> bg-primary, text-primary).
- *
- * The :root and .dark blocks define the actual color values using oklch.
- * All colors MUST use oklch format.
- *
- * To add a new semantic color:
- * 1. Add the variable to :root (light value) and .dark (dark value)
- * 2. Register it in @theme inline as --color-<name>: var(--<name>)
- */
 
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
@@ -47,12 +28,19 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-dark: var(--primary-dark);
+  --color-primary-glow: var(--primary-glow);
+  --color-hero-foreground: var(--hero-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-highlight: var(--highlight);
+  --color-highlight-soft: var(--highlight-soft);
+  --color-highlight-foreground: var(--highlight-foreground);
+  --color-cream-surface: var(--cream-surface);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
@@ -74,100 +62,135 @@
   --color-sidebar-ring: var(--sidebar-ring);
   --color-success: var(--success);
   --color-warning: var(--warning);
-  --color-primary-glow: var(--primary-glow);
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Atkinson Hyperlegible", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+/* Light theme: Deep teal (#0F5E5A), warm cream (#FAF7F0), white cards, amber (#C77B1A) accents */
 :root {
   --radius: 0.875rem;
-  --background: oklch(0.975 0.008 275);
-  --foreground: oklch(0.21 0.04 275);
+  --background: oklch(0.9765 0.0098 87.47);
+  --foreground: oklch(0.2472 0.0193 190.39);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.21 0.04 275);
+  --card-foreground: oklch(0.2472 0.0193 190.39);
   --popover: var(--card);
   --popover-foreground: var(--card-foreground);
-  --primary: oklch(0.511 0.262 276.966);
-  --primary-foreground: oklch(0.985 0.005 275);
-  --primary-glow: oklch(0.623 0.214 259.815);
-  --secondary: oklch(0.955 0.02 275);
-  --secondary-foreground: oklch(0.36 0.15 277);
-  --muted: oklch(0.96 0.01 275);
-  --muted-foreground: oklch(0.48 0.03 270);
-  --accent: oklch(0.945 0.03 277);
-  --accent-foreground: oklch(0.36 0.16 277);
-  --destructive: oklch(0.55 0.22 27);
-  --destructive-foreground: oklch(0.985 0.005 275);
-  --success: oklch(0.5 0.14 155);
-  --warning: oklch(0.52 0.13 60);
-  --border: oklch(0.92 0.015 275);
-  --input: oklch(0.9 0.02 275);
-  --ring: oklch(0.511 0.262 276.966);
-  --chart-1: oklch(0.511 0.262 276.966);
-  --chart-2: oklch(0.623 0.214 259.815);
-  --chart-3: oklch(0.75 0.14 233);
-  --chart-4: oklch(0.6 0.22 295);
-  --chart-5: oklch(0.7 0.12 185);
-  --sidebar: oklch(1 0 0);
-  --sidebar-foreground: oklch(0.3 0.04 275);
-  --sidebar-primary: oklch(0.511 0.262 276.966);
-  --sidebar-primary-foreground: oklch(0.985 0.005 275);
-  --sidebar-accent: oklch(0.945 0.03 277);
-  --sidebar-accent-foreground: oklch(0.36 0.16 277);
-  --sidebar-border: oklch(0.92 0.015 275);
-  --sidebar-ring: oklch(0.511 0.262 276.966);
+  --primary: oklch(0.4370 0.0710 189.57);
+  --primary-foreground: oklch(0.9900 0.0040 90.00);
+  --primary-dark: oklch(0.3680 0.0590 189.90);
+  --primary-glow: oklch(0.5281 0.0863 188.62);
+  --hero-foreground: oklch(0.9850 0.0060 88.00);
+  --secondary: oklch(0.9449 0.0140 185.95);
+  --secondary-foreground: oklch(0.3680 0.0590 189.90);
+  --muted: oklch(0.9440 0.0156 86.43);
+  --muted-foreground: oklch(0.4562 0.0212 187.71);
+  --accent: oklch(0.9480 0.0150 186.00);
+  --accent-foreground: oklch(0.3950 0.0660 189.50);
+  --highlight: oklch(0.6498 0.1376 65.43);
+  --highlight-soft: oklch(0.9592 0.0254 78.92);
+  --highlight-foreground: oklch(0.5176 0.1127 64.34);
+  --cream-surface: oklch(0.9765 0.0098 87.47);
+  --destructive: oklch(0.4858 0.1576 25.26);
+  --destructive-foreground: oklch(0.9900 0.0040 90.00);
+  --success: oklch(0.4692 0.0994 158.43);
+  --warning: oklch(0.5176 0.1127 64.34);
+  --border: oklch(0.8967 0.0179 81.33);
+  --input: oklch(0.8580 0.0210 82.00);
+  --ring: oklch(0.4370 0.0710 189.57);
+  --chart-1: oklch(0.4370 0.0710 189.57);
+  --chart-2: oklch(0.5281 0.0863 188.62);
+  --chart-3: oklch(0.8550 0.0180 82.00);
+  --chart-4: oklch(0.6498 0.1376 65.43);
+  --chart-5: oklch(0.4692 0.0994 158.43);
+  --sidebar: oklch(0.9580 0.0130 86.50);
+  --sidebar-foreground: oklch(0.2700 0.0220 190.00);
+  --sidebar-primary: oklch(0.4370 0.0710 189.57);
+  --sidebar-primary-foreground: oklch(0.9900 0.0040 90.00);
+  --sidebar-accent: oklch(0.9350 0.0180 186.00);
+  --sidebar-accent-foreground: oklch(0.3680 0.0590 189.90);
+  --sidebar-border: oklch(0.8967 0.0179 81.33);
+  --sidebar-ring: oklch(0.4370 0.0710 189.57);
   --gradient-primary: linear-gradient(135deg, var(--primary), var(--primary-glow));
-  --shadow-card: 0 1px 2px oklch(0.21 0.04 275 / 4%), 0 8px 24px -12px oklch(0.511 0.262 276.966 / 18%);
+  --gradient-hero: linear-gradient(155deg, oklch(0.3680 0.0590 189.90) 0%, oklch(0.4370 0.0710 189.57) 58%, oklch(0.4950 0.0780 188.80) 100%);
+  --shadow-card: 0 1px 2px oklch(0.2472 0.0193 190.39 / 5%), 0 8px 24px -14px oklch(0.4370 0.0710 189.57 / 16%);
+  --shadow-card-hover: 0 6px 14px -6px oklch(0.2472 0.0193 190.39 / 9%), 0 18px 32px -18px oklch(0.4370 0.0710 189.57 / 24%);
 }
 
+/* Dark theme: Rich deep forest-teal slate with luminous teal, warm ivory ink, amber accents */
 .dark {
   color-scheme: dark;
-  --background: oklch(0.17 0.03 275);
-  --foreground: oklch(0.96 0.01 275);
-  --card: oklch(0.22 0.035 275);
-  --card-foreground: oklch(0.96 0.01 275);
+  --background: oklch(0.2025 0.0160 188.87);
+  --foreground: oklch(0.9528 0.0127 86.83);
+  --card: oklch(0.2460 0.0208 185.48);
+  --card-foreground: oklch(0.9528 0.0127 86.83);
   --popover: var(--card);
   --popover-foreground: var(--card-foreground);
-  --primary: oklch(0.56 0.24 277);
-  --primary-foreground: oklch(0.99 0 0);
-  --primary-glow: oklch(0.6 0.2 258);
-  --secondary: oklch(0.28 0.05 275);
-  --secondary-foreground: oklch(0.93 0.03 277);
-  --muted: oklch(0.26 0.035 275);
-  --muted-foreground: oklch(0.74 0.03 275);
-  --accent: oklch(0.3 0.08 277);
-  --accent-foreground: oklch(0.92 0.04 277);
-  --destructive: oklch(0.72 0.18 22);
-  --destructive-foreground: oklch(0.17 0.03 275);
-  --success: oklch(0.78 0.16 155);
-  --warning: oklch(0.82 0.14 75);
-  --border: oklch(1 0 0 / 12%);
-  --input: oklch(1 0 0 / 18%);
-  --ring: oklch(0.66 0.19 277);
-  --chart-1: oklch(0.66 0.19 277);
-  --chart-2: oklch(0.68 0.17 255);
-  --chart-3: oklch(0.78 0.13 233);
-  --chart-4: oklch(0.7 0.19 295);
-  --chart-5: oklch(0.75 0.12 185);
-  --sidebar: oklch(0.2 0.035 275);
-  --sidebar-foreground: oklch(0.9 0.02 275);
-  --sidebar-primary: oklch(0.56 0.24 277);
-  --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.3 0.08 277);
-  --sidebar-accent-foreground: oklch(0.92 0.04 277);
-  --sidebar-border: oklch(1 0 0 / 12%);
-  --sidebar-ring: oklch(0.66 0.19 277);
-  --shadow-card: 0 1px 2px oklch(0 0 0 / 30%), 0 8px 24px -12px oklch(0 0 0 / 50%);
+  --primary: oklch(0.6586 0.1041 188.40);
+  --primary-foreground: oklch(0.1950 0.0180 189.00);
+  --primary-dark: oklch(0.3680 0.0590 189.90);
+  --primary-glow: oklch(0.5400 0.0850 188.50);
+  --hero-foreground: oklch(0.9600 0.0100 88.00);
+  --secondary: oklch(0.3050 0.0270 186.00);
+  --secondary-foreground: oklch(0.9300 0.0160 184.00);
+  --muted: oklch(0.2848 0.0240 187.18);
+  --muted-foreground: oklch(0.7961 0.0160 181.66);
+  --accent: oklch(0.3150 0.0300 186.00);
+  --accent-foreground: oklch(0.8800 0.0680 186.00);
+  --highlight: oklch(0.7542 0.1374 71.33);
+  --highlight-soft: oklch(0.8850 0.0800 76.00);
+  --highlight-foreground: oklch(0.8150 0.1180 74.00);
+  --cream-surface: oklch(0.9520 0.0160 86.00);
+  --destructive: oklch(0.7121 0.1427 24.39);
+  --destructive-foreground: oklch(0.1900 0.0200 24.00);
+  --success: oklch(0.7375 0.1375 159.03);
+  --warning: oklch(0.8150 0.1180 74.00);
+  --border: oklch(0.9528 0.0127 86.83 / 13%);
+  --input: oklch(0.9528 0.0127 86.83 / 20%);
+  --ring: oklch(0.6586 0.1041 188.40);
+  --chart-1: oklch(0.6586 0.1041 188.40);
+  --chart-2: oklch(0.7375 0.1375 159.03);
+  --chart-3: oklch(0.3900 0.0240 186.00);
+  --chart-4: oklch(0.7542 0.1374 71.33);
+  --chart-5: oklch(0.7600 0.0850 188.00);
+  --sidebar: oklch(0.2226 0.0183 189.86);
+  --sidebar-foreground: oklch(0.9200 0.0120 86.80);
+  --sidebar-primary: oklch(0.6586 0.1041 188.40);
+  --sidebar-primary-foreground: oklch(0.1950 0.0180 189.00);
+  --sidebar-accent: oklch(0.3150 0.0300 186.00);
+  --sidebar-accent-foreground: oklch(0.8800 0.0680 186.00);
+  --sidebar-border: oklch(0.9528 0.0127 86.83 / 11%);
+  --sidebar-ring: oklch(0.6586 0.1041 188.40);
+  --gradient-primary: linear-gradient(135deg, oklch(0.4370 0.0710 189.57), oklch(0.5600 0.0900 188.60));
+  --gradient-hero: linear-gradient(155deg, oklch(0.2850 0.0440 189.90) 0%, oklch(0.3580 0.0560 189.57) 58%, oklch(0.4150 0.0620 188.80) 100%);
+  --shadow-card: 0 1px 2px oklch(0 0 0 / 34%), 0 10px 24px -14px oklch(0 0 0 / 55%);
+  --shadow-card-hover: 0 8px 20px -8px oklch(0 0 0 / 50%), 0 18px 34px -18px oklch(0.6586 0.1041 188.40 / 22%);
 }
 
 @utility bg-gradient-primary {
   background-image: var(--gradient-primary);
 }
 
+@utility bg-gradient-hero {
+  background-image: var(--gradient-hero);
+}
+
 @utility shadow-card {
   box-shadow: var(--shadow-card);
 }
 
+@utility shadow-card-hover {
+  box-shadow: var(--shadow-card-hover);
+}
+
+/* Base typography & paper background */
 @layer base {
+  html {
+    font-size: 17px;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
   * {
     border-color: var(--color-border);
   }
@@ -176,5 +199,491 @@
     background-color: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans);
+    line-height: 1.55;
+  }
+
+  h1 {
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.22;
+  }
+
+  h2 {
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    line-height: 1.3;
+  }
+
+  h3 {
+    font-weight: 700;
+    line-height: 1.35;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+}
+
+/* =========================================================================
+   Study-Themed Motion & SVG Animations
+   Smooth, calm, non-flashing, zero click delay, mobile-friendly.
+   ========================================================================= */
+
+@keyframes study-page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes study-card-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes study-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes study-underline-draw {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes study-message-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes study-paper-fly-in {
+  0% {
+    opacity: 0;
+    transform: translate(-18px, -20px) rotate(-3deg) scale(0.95);
+  }
+  65% {
+    opacity: 1;
+    transform: translate(2px, 2px) rotate(0.5deg) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes study-page-turn {
+  0% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  45% {
+    transform: scaleX(0.08);
+    opacity: 0.92;
+  }
+  55% {
+    transform: scaleX(-0.08);
+    opacity: 0.9;
+  }
+  92% {
+    transform: scaleX(-1);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scaleX(-1);
+    opacity: 0;
+  }
+}
+
+@keyframes study-float-cap {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-9px) rotate(2.5deg);
+  }
+}
+
+@keyframes study-float-pencil {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-10px) rotate(-3deg);
+  }
+}
+
+@keyframes study-gentle-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes study-twinkle {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes study-halo-pulse {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes study-reading-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes study-tick-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes study-celebrate-dot {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.4);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(calc(var(--burst-x) * 0.65), calc(var(--burst-y) * 0.65)) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--burst-x), var(--burst-y)) scale(0.3);
+  }
+}
+
+@keyframes study-typing-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.55;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+@keyframes study-gentle-pop {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.8;
+  }
+  60% {
+    transform: scale(1.02);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes study-soft-nudge {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  30% {
+    transform: translateX(-3px);
+  }
+  70% {
+    transform: translateX(3px);
+  }
+}
+
+@keyframes study-drift {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(8px, -10px);
+  }
+}
+
+/* Reusable animation classes */
+.animate-page-enter {
+  animation: study-page-enter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-card-rise {
+  animation: study-card-rise 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-fade-in {
+  animation: study-fade-in 260ms ease-out both;
+}
+
+.animate-underline-draw {
+  transform-origin: left center;
+  animation: study-underline-draw 520ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+.animate-message-in {
+  animation: study-message-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-paper-fly-in {
+  animation: study-paper-fly-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-gentle-pop {
+  animation: study-gentle-pop 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-soft-nudge {
+  animation: study-soft-nudge 340ms ease-out;
+}
+
+.study-float-cap {
+  animation: study-float-cap 6.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.study-float-pencil {
+  animation: study-float-pencil 5.4s ease-in-out 0.6s infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.study-gentle-float {
+  animation: study-gentle-float 4.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.study-twinkle-a {
+  animation: study-twinkle 4.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.study-twinkle-b {
+  animation: study-twinkle 5.1s ease-in-out 1.2s infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.study-halo {
+  animation: study-halo-pulse 6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.study-turning-page-1 {
+  animation: study-page-turn 5.2s cubic-bezier(0.45, 0.05, 0.35, 1) infinite;
+}
+
+.study-turning-page-2 {
+  animation: study-page-turn 5.2s cubic-bezier(0.45, 0.05, 0.35, 1) 2.6s infinite;
+}
+
+.study-turning-page-fast {
+  animation: study-page-turn 2.4s cubic-bezier(0.45, 0.05, 0.35, 1) infinite;
+}
+
+.study-reading-bar {
+  animation: study-reading-slide 1.8s ease-in-out infinite;
+}
+
+.study-tick-path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+  animation: study-tick-draw 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.study-celebrate-dot {
+  animation: study-celebrate-dot 850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.study-typing-dot {
+  animation: study-typing-bounce 1.2s ease-in-out infinite;
+}
+
+.study-bg-drift {
+  animation: study-drift 12s ease-in-out infinite;
+}
+
+/* Mini animated book on Dashboard subject cards */
+.study-mini-book-left,
+.study-mini-book-right,
+.study-mini-book-dot {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.group:hover .study-mini-book-left,
+.group:focus-within .study-mini-book-left {
+  transform: rotate(-8deg) translateX(-0.8px);
+}
+
+.group:hover .study-mini-book-right,
+.group:focus-within .study-mini-book-right {
+  transform: rotate(8deg) translateX(0.8px);
+}
+
+.group:hover .study-mini-book-dot,
+.group:focus-within .study-mini-book-dot {
+  transform: translateY(-1.8px);
+}
+
+/* Scroll reveal cards */
+.study-scroll-reveal {
+  transition:
+    opacity 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.study-scroll-hidden {
+  opacity: 0;
+  transform: translateY(16px);
+}
+
+.study-scroll-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* LogoMark subtle hover animation */
+.study-logo-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.group\/logo:hover .study-logo-spark {
+  transform: scale(1.22) rotate(18deg);
+}
+
+/* Progress bar smooth fill */
+.study-progress-fill {
+  transition: transform 650ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Card hover lift */
+.study-card-lift {
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease;
+}
+
+.study-card-lift:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-card-hover);
+}
+
+/* Cross-browser 3D flashcard helpers */
+.study-flip-stage {
+  perspective: 1200px;
+}
+
+.study-flip-inner {
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  transition: transform 560ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.study-flip-inner[data-flipped="true"] {
+  transform: rotateY(180deg);
+}
+
+.study-flip-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.study-flip-back {
+  transform: rotateY(180deg);
+}
+
+/* Soft parchment dot backdrop for the Login hero panel */
+.study-hero-pattern {
+  background-image: radial-gradient(oklch(0.985 0.006 88 / 12%) 1.2px, transparent 1.2px);
+  background-size: 24px 24px;
+}
+
+/* Strict reduced-motion support: stops all animations and reveals content immediately */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .study-scroll-hidden {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .study-card-lift:hover {
+    transform: none !important;
+  }
+
+  .study-turning-page-1,
+  .study-turning-page-2,
+  .study-turning-page-fast {
+    display: none;
   }
 }

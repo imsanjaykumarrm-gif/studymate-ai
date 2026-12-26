@@ -1,9 +1,10 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { AlertCircle, ArrowRight, BookOpen, Loader2, Plus, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowRight, Loader2, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
+import { AnimatedBookIcon, EmptyStateIllustration } from "@/components/study-animations";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -136,6 +137,7 @@ function DashboardPage() {
             ? `${profileSummary} · Select a subject to study or add a new one.`
             : "Select a subject to study or add a new one."
         }
+        accentBar
       />
 
       {aiStatus.checked && !aiStatus.configured ? (
@@ -156,13 +158,16 @@ function DashboardPage() {
       ) : null}
 
       {subjects.length === 0 ? (
-        <div className="flex justify-center py-6 sm:py-12">
-          <Card className="w-full max-w-md border-2 border-dashed border-primary/30 bg-card p-6 shadow-card sm:p-8">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-primary text-primary-foreground shadow-sm">
-              <Plus className="h-6 w-6" />
+        <div className="flex justify-center py-6 sm:py-10">
+          <Card className="animate-card-rise w-full max-w-md border-2 border-dashed border-primary/30 bg-card p-6 shadow-card sm:p-8">
+            <EmptyStateIllustration variant="book" className="mb-3" />
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
+                <Plus className="h-5 w-5" />
+              </div>
+              <h2 className="text-xl font-bold tracking-tight">Add Subject</h2>
             </div>
-            <h2 className="mt-5 text-xl font-bold tracking-tight">Add Subject</h2>
-            <p className="mt-1.5 text-sm text-muted-foreground">
+            <p className="mt-2 text-sm text-muted-foreground">
               Enter your first subject name to start uploading your syllabus, notes, or textbook.
             </p>
 
@@ -208,7 +213,7 @@ function DashboardPage() {
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {subjects.map((subject) => {
+          {subjects.map((subject, idx) => {
             const topics = subject.topics ?? [];
             const total = topics.length;
             const done = topics.filter((topic) =>
@@ -219,7 +224,8 @@ function DashboardPage() {
             return (
               <div
                 key={subject.id}
-                className="group relative flex flex-col rounded-2xl border bg-card p-5 shadow-card transition-all hover:border-primary/60 hover:shadow-md"
+                style={{ animationDelay: `${Math.min(idx * 65, 390)}ms` }}
+                className="group study-card-lift animate-card-rise relative flex flex-col rounded-2xl border bg-card p-5 shadow-card hover:border-primary/55"
               >
                 <div className="flex items-start justify-between gap-2">
                   <button
@@ -231,13 +237,13 @@ function DashboardPage() {
                         params: { subjectId: subject.id },
                       });
                     }}
-                    className="flex min-w-0 flex-1 items-start gap-3 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
-                      <BookOpen className="h-5 w-5" />
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent text-primary ring-1 ring-primary/15 transition-colors duration-200 group-hover:bg-primary/10">
+                      <AnimatedBookIcon className="h-6 w-6" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-bold leading-snug group-hover:text-primary">
+                      <span className="block truncate font-bold leading-snug transition-colors group-hover:text-primary">
                         {subject.name}
                       </span>
                       <span className="mt-1 block text-xs text-muted-foreground">
@@ -250,7 +256,7 @@ function DashboardPage() {
                     type="button"
                     onClick={() => setSubjectToDelete(subject)}
                     aria-label={`Delete ${subject.name}`}
-                    className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                    className="shrink-0 cursor-pointer rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -265,25 +271,29 @@ function DashboardPage() {
                       params: { subjectId: subject.id },
                     });
                   }}
-                  className="mt-5 flex flex-1 flex-col justify-end text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  className="mt-5 flex flex-1 cursor-pointer flex-col justify-end text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-muted-foreground">
                     <span>Progress</span>
-                    <span className="font-semibold text-foreground">{percent}%</span>
+                    <span className="font-bold tabular-nums text-foreground">{percent}%</span>
                   </div>
                   <Progress value={percent} aria-label={`${subject.name} progress`} className="h-2.5" />
-                  <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-primary">
-                    Open subject <ArrowRight className="h-3.5 w-3.5" />
+                  <span className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-primary">
+                    Open subject{" "}
+                    <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1" />
                   </span>
                 </button>
               </div>
             );
           })}
 
-          <Card className="flex flex-col justify-between border-2 border-dashed border-primary/30 bg-muted/20 p-5 shadow-card">
+          <Card
+            style={{ animationDelay: `${Math.min(subjects.length * 65, 420)}ms` }}
+            className="group/add study-card-lift animate-card-rise flex flex-col justify-between border-2 border-dashed border-primary/30 bg-muted/30 p-5 shadow-card hover:border-primary/60"
+          >
             <div>
               <div className="flex items-center gap-2.5">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-primary ring-1 ring-primary/15 transition-transform duration-200 group-hover/add:rotate-90">
                   <Plus className="h-4 w-4" />
                 </span>
                 <h2 className="font-bold">Add Subject</h2>

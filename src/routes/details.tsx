@@ -51,10 +51,10 @@ function Choice({
       aria-pressed={selected}
       onClick={onClick}
       className={cn(
-        "flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border text-sm font-semibold transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+        "flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border text-sm font-semibold transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98] outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
         selected
-          ? "border-primary bg-primary text-primary-foreground"
-          : "bg-card text-foreground hover:bg-accent",
+          ? "border-primary bg-primary text-primary-foreground shadow-sm"
+          : "bg-card text-foreground hover:border-primary/40 hover:bg-accent",
       )}
     >
       {children}
@@ -193,16 +193,17 @@ function DetailsPage() {
         </div>
       </header>
       <div className="flex justify-center px-4 pb-12 pt-4">
-        <Card className="w-full max-w-lg p-6 sm:p-8">
-          <p className="text-xs font-semibold uppercase tracking-wide text-accent-foreground">
+        <Card className="animate-card-rise w-full max-w-lg p-6 sm:p-8">
+          <p className="inline-flex items-center gap-1.5 rounded-full bg-highlight/14 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-highlight-foreground">
+            <span className="h-1.5 w-1.5 rounded-full bg-highlight" aria-hidden="true" />
             {profileCompleted
               ? "Profile Settings"
               : needsAcademicUpdate
                 ? "Quick Profile Update"
                 : "Step 2 of 2"}
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight">Personal details</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">Personal details</h1>
+          <p className="mt-1.5 text-sm text-muted-foreground sm:text-base">
             {needsAcademicUpdate
               ? kind === "school"
                 ? "Please add your Class and Board once to continue to your dashboard."
@@ -286,7 +287,7 @@ function DetailsPage() {
             ) : null}
 
             {isStudent && kind ? (
-              <div className="space-y-5">
+              <div className="animate-page-enter space-y-5">
                 <div className="space-y-2">
                   <Label htmlFor="institution">{institutionLabel}</Label>
                   <Input

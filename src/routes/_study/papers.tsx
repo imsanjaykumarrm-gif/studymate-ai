@@ -14,6 +14,7 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { PriorityBadge } from "@/components/priority-badge";
+import { EmptyStateIllustration } from "@/components/study-animations";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -180,10 +181,8 @@ function PapersPage() {
           </div>
 
           {subjectPapers.length === 0 ? (
-            <Card className="flex flex-col items-center justify-center p-8 text-center">
-              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
-                <FileText className="h-5 w-5" />
-              </span>
+            <Card className="animate-card-rise flex flex-col items-center justify-center border-dashed border-primary/25 p-8 text-center">
+              <EmptyStateIllustration variant="papers" />
               <p className="mt-3 font-bold">No papers uploaded yet</p>
               <p className="mt-1 max-w-xs text-sm text-muted-foreground">
                 Click &ldquo;Upload a paper&rdquo; to add a previous year question paper PDF (max 10
@@ -193,7 +192,7 @@ function PapersPage() {
           ) : (
             <div className="space-y-3">
               {subjectPapers.map((paper) => (
-                <Card key={paper.id} className="flex flex-col gap-3 p-4">
+                <Card key={paper.id} className="study-card-lift animate-paper-fly-in flex flex-col gap-3 p-4">
                   <div className="flex min-w-0 items-center gap-3">
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
                       <FileText className="h-5 w-5" />
@@ -252,10 +251,8 @@ function PapersPage() {
           </h2>
 
           {expectedQuestions.length === 0 ? (
-            <Card className="flex flex-col items-center justify-center p-8 text-center">
-              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
-                <Sparkles className="h-5 w-5" />
-              </span>
+            <Card className="animate-card-rise flex flex-col items-center justify-center border-dashed border-primary/25 p-8 text-center">
+              <EmptyStateIllustration variant="sparkles" />
               <p className="mt-3 font-bold">No expected questions yet</p>
               <p className="mt-1 max-w-xs text-sm text-muted-foreground">
                 Upload your syllabus PDF on the Dashboard and click Generate Study Material to see
@@ -268,7 +265,11 @@ function PapersPage() {
           ) : (
             <div className="space-y-3">
               {expectedQuestions.map((item, i) => (
-                <Card key={item.id} className="p-4">
+                <Card
+                  key={item.id}
+                  style={{ animationDelay: `${Math.min(i * 45, 280)}ms` }}
+                  className="study-card-lift animate-card-rise p-4"
+                >
                   <div className="flex items-start justify-between gap-3">
                     <p className="text-sm font-semibold leading-snug">
                       <span className="text-muted-foreground">{i + 1}.</span> {item.question}

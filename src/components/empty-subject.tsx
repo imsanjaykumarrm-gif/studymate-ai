@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { FileUp } from "lucide-react";
 
+import { EmptyStateIllustration } from "@/components/study-animations";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
@@ -12,12 +12,10 @@ export function EmptySubjectState({
   description?: string;
 }) {
   return (
-    <Card className="flex flex-col items-center justify-center p-8 text-center sm:p-12">
-      <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
-        <FileUp className="h-6 w-6" />
-      </span>
-      <h2 className="mt-4 text-lg font-bold">{title}</h2>
-      <p className="mt-1 max-w-md text-sm text-muted-foreground">{description}</p>
+    <Card className="animate-card-rise flex flex-col items-center justify-center border-dashed border-primary/25 p-8 text-center sm:p-12">
+      <EmptyStateIllustration variant="book" />
+      <h2 className="mt-4 text-xl font-bold">{title}</h2>
+      <p className="mt-1.5 max-w-md text-sm text-muted-foreground sm:text-base">{description}</p>
       <Button asChild className="mt-5">
         <Link to="/dashboard">Go to Dashboard</Link>
       </Button>

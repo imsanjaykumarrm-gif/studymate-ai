@@ -2,16 +2,15 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   AlertCircle,
   Info,
-  Loader2,
   MessageSquarePlus,
   Send,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { z } from "zod";
 
 import { PageHeader } from "@/components/page-header";
+import { EmptyStateIllustration, TypingDots } from "@/components/study-animations";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -200,7 +199,7 @@ function ChatPage() {
                         })
                         .catch((err) => setError(errorMessage(err, "Could not delete chat.")));
                     }}
-                    className="rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 focus:opacity-100"
+                    className="cursor-pointer rounded-md p-1.5 text-muted-foreground opacity-70 transition-opacity hover:bg-destructive/10 hover:text-destructive sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -220,11 +219,9 @@ function ChatPage() {
 
           <div className="flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
             {messages.length === 0 && !loading ? (
-              <div className="flex h-full flex-col items-center justify-center text-center">
-                <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-primary text-primary-foreground">
-                  <Sparkles className="h-6 w-6" />
-                </span>
-                <p className="mt-3 font-bold">How can I help you study?</p>
+              <div className="animate-fade-in flex h-full flex-col items-center justify-center text-center">
+                <EmptyStateIllustration variant="chat" />
+                <p className="mt-3 text-lg font-bold">How can I help you study?</p>
                 <p className="mt-1 max-w-xs text-sm text-muted-foreground">
                   Ask about your syllabus, request topic-by-topic explanations, or ask any academic
                   question.
@@ -234,14 +231,17 @@ function ChatPage() {
             {messages.map((message, i) => (
               <div
                 key={i}
-                className={cn("flex", message.role === "user" ? "justify-end" : "justify-start")}
+                className={cn(
+                  "animate-message-in flex",
+                  message.role === "user" ? "justify-end" : "justify-start",
+                )}
               >
                 <p
                   data-role={message.role}
                   className={cn(
-                    "max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed",
+                    "max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed sm:text-[0.95rem]",
                     message.role === "user"
-                      ? "rounded-br-md bg-primary text-primary-foreground"
+                      ? "rounded-br-md bg-primary text-primary-foreground shadow-sm"
                       : "rounded-bl-md bg-muted text-foreground",
                   )}
                 >
@@ -250,9 +250,10 @@ function ChatPage() {
               </div>
             ))}
             {loading ? (
-              <div className="flex justify-start">
-                <p className="flex items-center gap-2 rounded-2xl rounded-bl-md bg-muted px-4 py-2.5 text-sm text-muted-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin" /> Thinking…
+              <div className="animate-message-in flex justify-start" role="status" aria-live="polite">
+                <p className="flex items-center gap-2.5 rounded-2xl rounded-bl-md bg-muted px-4 py-3 text-sm text-muted-foreground">
+                  <TypingDots />
+                  <span>Thinking…</span>
                 </p>
               </div>
             ) : null}
@@ -279,7 +280,7 @@ function ChatPage() {
                   onClick={() => {
                     void send(prompt);
                   }}
-                  className="rounded-full border bg-card px-3 py-1.5 text-xs font-semibold outline-hidden transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  className="cursor-pointer rounded-full border bg-card px-3 py-1.5 text-xs font-semibold outline-hidden transition-[color,background-color,border-color,transform] duration-150 hover:border-primary/40 hover:bg-accent active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                 >
                   {prompt}
                 </button>

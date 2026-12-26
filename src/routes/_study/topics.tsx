@@ -5,6 +5,7 @@ import { useState } from "react";
 import { EmptySubjectState } from "@/components/empty-subject";
 import { PageHeader } from "@/components/page-header";
 import { PriorityBadge } from "@/components/priority-badge";
+import { ScrollReveal } from "@/components/study-animations";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useStudy } from "@/context/study-context";
@@ -77,10 +78,10 @@ function TopicsPage() {
             aria-pressed={filter === item}
             onClick={() => setFilter(item)}
             className={cn(
-              "rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+              "cursor-pointer rounded-full border px-4 py-1.5 text-sm font-semibold transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.97] outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
               filter === item
-                ? "border-primary bg-primary text-primary-foreground"
-                : "bg-card hover:bg-accent",
+                ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                : "bg-card hover:border-primary/40 hover:bg-accent",
             )}
           >
             {item}
@@ -94,37 +95,40 @@ function TopicsPage() {
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {topics.map((topic) => (
-            <Card key={topic.id} className="flex flex-col p-5">
-              <div className="flex items-start justify-between gap-3">
-                <h2 className="min-w-0 font-bold leading-snug">{topic.title}</h2>
-                <PriorityBadge priority={topic.priority} />
-              </div>
-              {topic.reason ? (
-                <p className="mt-2 rounded-lg bg-accent/60 px-3 py-1.5 text-xs font-medium text-accent-foreground">
-                  Why {topic.priority.toLowerCase()} priority: {topic.reason}
-                </p>
-              ) : null}
-              <p className="mt-2.5 text-sm text-muted-foreground">{topic.summary}</p>
-              {topic.points.length > 0 ? (
-                <ul className="mt-3 flex-1 list-disc space-y-1 pl-5 text-sm">
-                  {topic.points.map((point) => (
-                    <li key={point}>{point}</li>
-                  ))}
-                </ul>
-              ) : (
-                <div className="flex-1" />
-              )}
-              <Button asChild variant="secondary" size="sm" className="mt-4 self-start">
-                <Link
-                  to="/chat"
-                  search={{ ask: `Explain ${topic.title} from my syllabus` }}
-                  aria-label={`Ask AI about ${topic.title}`}
-                >
-                  <Sparkles className="h-4 w-4" /> Ask AI
-                </Link>
-              </Button>
-            </Card>
+          {topics.map((topic, idx) => (
+            <ScrollReveal key={topic.id} delay={(idx % 4) * 55}>
+              <Card className="study-card-lift flex h-full flex-col p-5 hover:border-primary/50">
+                <div className="flex items-start justify-between gap-3">
+                  <h2 className="min-w-0 font-bold leading-snug">{topic.title}</h2>
+                  <PriorityBadge priority={topic.priority} />
+                </div>
+                {topic.reason ? (
+                  <p className="mt-2 rounded-lg bg-accent/65 px-3 py-1.5 text-xs font-medium text-accent-foreground">
+                    Why {topic.priority.toLowerCase()} priority: {topic.reason}
+                  </p>
+                ) : null}
+                <p className="mt-2.5 text-sm text-muted-foreground">{topic.summary}</p>
+                {topic.points.length > 0 ? (
+                  <ul className="mt-3 flex-1 list-disc space-y-1 pl-5 text-sm">
+                    {topic.points.map((point) => (
+                      <li key={point}>{point}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="flex-1" />
+                )}
+                <Button asChild variant="secondary" size="sm" className="group/ai mt-4 self-start">
+                  <Link
+                    to="/chat"
+                    search={{ ask: `Explain ${topic.title} from my syllabus` }}
+                    aria-label={`Ask AI about ${topic.title}`}
+                  >
+                    <Sparkles className="h-4 w-4 text-highlight transition-transform duration-200 group-hover/ai:rotate-12" />{" "}
+                    Ask AI
+                  </Link>
+                </Button>
+              </Card>
+            </ScrollReveal>
           ))}
         </div>
       )}

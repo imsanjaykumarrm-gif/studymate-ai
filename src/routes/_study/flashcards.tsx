@@ -1,11 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { AlertCircle, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { AlertCircle, RefreshCw, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
 import { EmptySubjectState } from "@/components/empty-subject";
 import { PageHeader } from "@/components/page-header";
 import { PriorityBadge } from "@/components/priority-badge";
+import {
+  BookReadingLoader,
+  EmptyStateIllustration,
+} from "@/components/study-animations";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useStudy } from "@/context/study-context";
@@ -20,7 +24,7 @@ export const Route = createFileRoute("/_study/flashcards")({
   component: FlashcardsPage,
 });
 
-function Flashcard({ card }: { card: FlashcardItem }) {
+function Flashcard({ card, index = 0 }: { card: FlashcardItem; index?: number }) {
   const [flipped, setFlipped] = useState(false);
   return (
     <button
@@ -28,15 +32,14 @@ function Flashcard({ card }: { card: FlashcardItem }) {
       onClick={() => setFlipped((value) => !value)}
       aria-pressed={flipped}
       aria-label={`${card.topicTitle} flashcard, ${flipped ? "showing answer" : "showing question"}`}
-      className="group h-64 w-full rounded-2xl text-left outline-hidden perspective-distant focus-visible:ring-2 focus-visible:ring-ring"
+      style={{ animationDelay: `${Math.min(index * 55, 340)}ms` }}
+      className="study-flip-stage animate-card-rise group h-68 w-full cursor-pointer rounded-2xl text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
     >
       <div
-        className={cn(
-          "relative h-full w-full transition-transform duration-500 transform-3d motion-reduce:transition-none",
-          flipped && "rotate-y-180",
-        )}
+        data-flipped={flipped}
+        className="study-flip-inner relative h-full w-full"
       >
-        <div className="absolute inset-0 flex flex-col rounded-2xl border bg-card p-5 shadow-card backface-hidden">
+        <div className="study-flip-face absolute inset-0 flex flex-col rounded-2xl border bg-card p-5 shadow-card transition-[border-color,box-shadow] duration-200 group-hover:border-primary/50 group-hover:shadow-card-hover">
           <div className="flex items-center justify-between gap-2">
             <PriorityBadge priority={card.priority} />
             <span className="truncate text-xs font-medium text-muted-foreground">
@@ -45,16 +48,24 @@ function Flashcard({ card }: { card: FlashcardItem }) {
           </div>
           <p className="mt-auto text-base font-bold leading-snug">{card.front}</p>
           {card.hint ? (
-            <p className="mt-2 text-xs text-muted-foreground">Hint: {card.hint}</p>
+            <p className="mt-2 rounded-lg bg-muted/60 px-2.5 py-1 text-xs text-muted-foreground">
+              Hint: {card.hint}
+            </p>
           ) : null}
-          <p className="mt-auto flex items-center gap-1.5 pt-2 text-xs font-semibold text-accent-foreground">
-            <RefreshCw className="h-3.5 w-3.5" /> Tap to flip
+          <p className="mt-auto flex items-center gap-1.5 pt-2 text-xs font-bold text-primary">
+            <RefreshCw className="h-3.5 w-3.5 transition-transform duration-300 group-hover:rotate-180" />{" "}
+            Tap to flip
           </p>
         </div>
-        <div className="absolute inset-0 flex flex-col overflow-y-auto rounded-2xl bg-gradient-primary p-5 text-primary-foreground shadow-card backface-hidden rotate-y-180">
-          <p className="text-xs font-semibold uppercase tracking-wide opacity-80">Answer</p>
-          <p className="mt-2 text-sm leading-relaxed opacity-95">{card.back}</p>
-          <p className="mt-auto flex items-center gap-1.5 pt-3 text-xs font-semibold opacity-80">
+        <div className="study-flip-face study-flip-back bg-gradient-hero text-hero-foreground absolute inset-0 flex flex-col overflow-y-auto rounded-2xl p-5 shadow-card-hover">
+          <p className="inline-flex w-fit items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-highlight-soft">
+            <span className="h-1.5 w-1.5 rounded-full bg-highlight" aria-hidden="true" />
+            Answer
+          </p>
+          <p className="mt-2.5 text-sm leading-relaxed text-hero-foreground/95 sm:text-[0.95rem]">
+            {card.back}
+          </p>
+          <p className="mt-auto flex items-center gap-1.5 pt-3 text-xs font-bold text-hero-foreground/85">
             <RefreshCw className="h-3.5 w-3.5" /> Tap to see question
           </p>
         </div>
@@ -117,23 +128,20 @@ function FlashcardsBoard({
 
   if (loading) {
     return (
-      <Card className="flex flex-col items-center justify-center p-10 text-center">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <p className="mt-4 font-bold">Creating flashcards…</p>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Building concise revision cards from your {subject.name} syllabus.
-        </p>
+      <Card className="animate-card-rise flex flex-col items-center justify-center p-10 text-center">
+        <BookReadingLoader
+          title="Creating flashcards…"
+          subtitle={`Building concise revision cards from your ${subject.name} syllabus.`}
+        />
       </Card>
     );
   }
 
   if (cards.length === 0) {
     return (
-      <Card className="flex flex-col items-center justify-center p-8 text-center sm:p-10">
-        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
-          <Sparkles className="h-6 w-6" />
-        </span>
-        <h2 className="mt-4 text-lg font-bold">Generate flashcards for quick revision</h2>
+      <Card className="animate-card-rise flex flex-col items-center justify-center border-dashed border-primary/25 p-8 text-center sm:p-10">
+        <EmptyStateIllustration variant="flashcards" />
+        <h2 className="mt-4 text-xl font-bold">Generate flashcards for quick revision</h2>
         <p className="mt-1 max-w-md text-sm text-muted-foreground">
           Create interactive flip cards covering key definitions, concepts, and exam questions from{" "}
           {subject.name}.
@@ -171,8 +179,8 @@ function FlashcardsBoard({
         </p>
       ) : null}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {cards.map((card) => (
-          <Flashcard key={card.id} card={card} />
+        {cards.map((card, idx) => (
+          <Flashcard key={card.id} card={card} index={idx} />
         ))}
       </div>
     </div>

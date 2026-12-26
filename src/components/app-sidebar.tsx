@@ -56,10 +56,10 @@ export function AppSidebar() {
                     asChild
                     isActive={currentPath === item.url}
                     tooltip={item.title}
-                    className="h-10 rounded-lg font-medium data-[active=true]:bg-primary data-[active=true]:text-primary-foreground"
+                    className="group/nav h-10 rounded-lg font-medium transition-[color,background-color,transform] duration-150 data-[active=true]:bg-primary data-[active=true]:text-primary-foreground data-[active=true]:shadow-sm data-[active=true]:ring-1 data-[active=true]:ring-highlight/30"
                   >
                     <Link to={item.url} onClick={() => setOpenMobile(false)}>
-                      <item.icon className="h-4 w-4" />
+                      <item.icon className="h-4 w-4 transition-transform duration-150 group-hover/nav:scale-110" />
                       <span>{item.title}</span>
                     </Link>
                   </SidebarMenuButton>
