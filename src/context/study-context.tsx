@@ -34,6 +34,7 @@ import {
   uploadSubjectFileApi,
   type AnswerTopicQuestionResponse,
   type AuthUser,
+  type ChatProvider,
   type GenerateSubjectMaterialResponse,
   type GenerateTopicQuestionsResponse,
 } from "@/lib/api";
@@ -59,7 +60,7 @@ export type Profile = {
   board: string;
 };
 
-export type ChatMessage = { role: "user" | "ai"; text: string };
+export type ChatMessage = { role: "user" | "ai"; text: string; provider?: ChatProvider };
 export type Chat = { id: string; title: string; subjectId: string | null; messages: ChatMessage[] };
 
 type Theme = "light" | "dark";

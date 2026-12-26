@@ -353,9 +353,16 @@ export const quizAttemptSchema = z.object({
   topicResults: z.array(quizTopicResultSchema).max(50).optional().default([]),
 });
 
+export const CHAT_PROVIDERS = ["gemini", "groq", "ollama"];
+
+export const chatProviderSchema = z.enum(CHAT_PROVIDERS, {
+  error: "Please choose Gemini, Groq, or Ollama.",
+});
+
 export const chatMessageSchema = z.object({
   role: z.enum(["user", "ai", "assistant", "model"]),
   text: z.string().trim().min(1).max(6000),
+  provider: chatProviderSchema.optional(),
 });
 
 export const createChatSchema = z.object({
@@ -405,6 +412,7 @@ export const analyzeSchema = z.object({
 });
 
 export const chatSchema = z.object({
+  provider: chatProviderSchema.optional().default("gemini"),
   message: z
     .string({ error: "Please enter a question." })
     .trim()

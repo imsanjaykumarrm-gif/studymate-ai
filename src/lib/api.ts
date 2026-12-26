@@ -118,7 +118,9 @@ export type UserProfile = {
   board: string;
 };
 
-export type ApiChatMessage = { role: "user" | "ai"; text: string };
+export type ChatProvider = "gemini" | "groq" | "ollama";
+
+export type ApiChatMessage = { role: "user" | "ai"; text: string; provider?: ChatProvider };
 export type ApiChat = {
   id: string;
   title: string;
@@ -185,6 +187,7 @@ export type AnalyzeResponse = {
 };
 
 export type ChatPayload = {
+  provider?: ChatProvider;
   message: string;
   history: ApiChatMessage[];
   syllabusText: string;
@@ -205,6 +208,7 @@ export type ChatPayload = {
 
 export type ChatResponse = {
   reply: string;
+  provider?: ChatProvider;
 };
 
 export type QuizPayload = {

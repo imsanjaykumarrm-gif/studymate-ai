@@ -929,6 +929,7 @@ export function createDataRouter() {
     const normalizedMessages = messages.map((m) => ({
       role: m.role === "user" ? "user" : "ai",
       text: m.text,
+      ...(m.role !== "user" && m.provider ? { provider: m.provider } : {}),
     }));
     const now = new Date().toISOString();
 
@@ -967,6 +968,7 @@ export function createDataRouter() {
       const normalizedMessages = parsed.data.messages.map((m) => ({
         role: m.role === "user" ? "user" : "ai",
         text: m.text,
+        ...(m.role !== "user" && m.provider ? { provider: m.provider } : {}),
       }));
       fields.push("messages_json = ?");
       values.push(JSON.stringify(normalizedMessages));
@@ -1003,6 +1005,9 @@ export function createDataRouter() {
     const nextMessage = {
       role: parsed.data.role === "user" ? "user" : "ai",
       text: parsed.data.text,
+      ...(parsed.data.role !== "user" && parsed.data.provider
+        ? { provider: parsed.data.provider }
+        : {}),
     };
     const nextMessages = [...currentMessages, nextMessage].slice(-200);
     const now = new Date().toISOString();

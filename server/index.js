@@ -37,16 +37,15 @@ import {
   rebuildSubjectCombinedMaterial,
 } from "./data-routes.js";
 import { getDb, getDbPath, safeJsonParse } from "./db.js";
+import { generateChatReply, sanitizeAiSecrets } from "./chat-providers.js";
 import {
   AiServiceError,
   BUSY_ERROR_MESSAGE,
   generateJson,
-  generateText,
   getGeminiModel,
   isAuthOrConfigError,
   isGeminiConfigured,
   isSafetyError,
-  sanitizeSecret,
 } from "./gemini.js";
 import {
   MAX_PDF_BYTES,
@@ -113,7 +112,7 @@ function isAllowedOrigin(origin) {
 }
 
 function sanitizeErrors(text) {
-  return sanitizeSecretValues(sanitizeSecret(text));
+  return sanitizeSecretValues(sanitizeAiSecrets(text));
 }
 
 export function createApp() {
@@ -1289,55 +1288,32 @@ Rules:
       return res.status(400).json({ error: formatZodError(parsed.error) });
     }
 
-    const { message, history, syllabusText, subject, kind, course, degree, klass, board, topics } =
-      parsed.data;
+    const {
+      provider,
+      message,
+      history,
+      syllabusText,
+      subject,
+      kind,
+      course,
+      degree,
+      klass,
+      board,
+      topics,
+    } = parsed.data;
 
     const levelLabel = buildContextLabel({ kind, course, degree, klass, board });
-    const hasSyllabus = syllabusText.length > 0;
-    const topicSummary =
-      topics.length > 0
-        ? topics
-            .map(
-              (t, i) =>
-                `${i + 1}. ${t.title} (${t.priority ?? "Medium"} priority)${t.summary ? ` - ${t.summary}` : ""}`,
-            )
-            .join("\n")
-        : "";
-
-    const systemInstruction = `You are Smart Study Material AI, a friendly, clear academic study tutor.
-
-Follow these rules strictly:
-1. SYLLABUS QUESTIONS: When the student asks about their uploaded syllabus (e.g., summarizing the syllabus, explaining topics topic by topic, listing important questions, what to study first, or asking about topics covered in the syllabus):
-   - Use ONLY the provided syllabus below to decide which topics and units belong to the syllabus.
-   - Add helpful, accurate explanatory context (definitions, simple intuition, brief examples) for those syllabus topics so the student understands them well.
-   - Do NOT invent chapters or claim a topic is in the syllabus if it is not in the syllabus text.
-   - If the student asks about a specific topic that is not in the uploaded syllabus, say clearly that it is not listed in the uploaded syllabus, and if it is an academic topic, briefly explain it as general academic context.
-2. GENERAL ACADEMIC QUESTIONS: Answer general study, learning, science, math, engineering, humanities, exam-strategy, and academic questions clearly and accurately, even if no syllabus is uploaded.
-3. NON-ACADEMIC REQUESTS: If the request is clearly non-academic (for example: entertainment gossip, recipes, movie recommendations, sports scores, jokes unrelated to studying, personal dating advice, shopping, travel planning, or casual non-study chat), politely refuse in 1-2 sentences and invite the student to ask a study or syllabus question instead.
-4. STYLE: Write cleanly with short paragraphs and bullet points when helpful. Avoid unnecessary jargon or long filler.
-
-Student context:
-- Subject: ${subject || "Not selected yet"}
-- Level: ${levelLabel}
-${hasSyllabus ? `\nUploaded Syllabus Text:\n"""\n${syllabusText.slice(0, 45000)}\n"""` : "\nNote: No syllabus PDF has been uploaded for this subject yet."}
-${topicSummary ? `\nExtracted Important Topics:\n${topicSummary}` : ""}`;
-
-    const contents = [
-      ...history.slice(-16).map((item) => ({
-        role: item.role === "user" ? "user" : "model",
-        parts: [{ text: item.text }],
-      })),
-      { role: "user", parts: [{ text: message }] },
-    ];
-
-    const reply = await generateText({
-      systemInstruction,
-      contents,
-      temperature: 0.4,
-      maxOutputTokens: 2048,
+    const result = await generateChatReply({
+      provider,
+      message,
+      history,
+      syllabusText,
+      subject,
+      levelLabel,
+      topics,
     });
 
-    return res.json({ reply });
+    return res.json(result);
   });
 
   app.post("/api/quiz", aiLimiter, async (req, res) => {

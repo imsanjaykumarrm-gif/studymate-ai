@@ -1,12 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import {
   AlertCircle,
+  Check,
+  Copy,
   Info,
   MessageSquarePlus,
   Send,
   Trash2,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { toast } from "sonner";
 import { z } from "zod";
 
 import { PageHeader } from "@/components/page-header";
@@ -14,8 +17,15 @@ import { EmptyStateIllustration, TypingDots } from "@/components/study-animation
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useStudy, type ChatMessage } from "@/context/study-context";
-import { errorMessage, sendChatMessage } from "@/lib/api";
+import { errorMessage, sendChatMessage, type ChatProvider } from "@/lib/api";
 import { pageHead } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 
@@ -37,6 +47,43 @@ const GENERAL_PROMPTS = [
   "Tips for writing high-scoring long answers",
 ];
 
+const CHAT_PROVIDER_KEY = "ssm-chat-provider";
+
+const CHAT_PROVIDER_OPTIONS: { value: ChatProvider; label: string }[] = [
+  { value: "gemini", label: "Gemini" },
+  { value: "groq", label: "Groq (fast)" },
+  { value: "ollama", label: "Ollama (on this computer)" },
+];
+
+const CHAT_PROVIDER_NAMES: Record<ChatProvider, string> = {
+  gemini: "Gemini",
+  groq: "Groq",
+  ollama: "Ollama",
+};
+
+function isChatProvider(value: unknown): value is ChatProvider {
+  return value === "gemini" || value === "groq" || value === "ollama";
+}
+
+function readSavedChatProvider(): ChatProvider {
+  if (typeof window === "undefined") return "gemini";
+  try {
+    const saved = window.localStorage.getItem(CHAT_PROVIDER_KEY);
+    return isChatProvider(saved) ? saved : "gemini";
+  } catch {
+    return "gemini";
+  }
+}
+
+function getMessageProviderLabel(message: ChatMessage): string | null {
+  if (message.role !== "ai") return null;
+  if (message.provider && isChatProvider(message.provider)) {
+    return CHAT_PROVIDER_NAMES[message.provider];
+  }
+  if (message.text.startsWith("Sorry, I couldn't respond:")) return null;
+  return "Gemini";
+}
+
 function ChatPage() {
   const { ask } = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -46,8 +93,40 @@ function ChatPage() {
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [provider, setProvider] = useState<ChatProvider>(() => readSavedChatProvider());
+  const [activeRequestProvider, setActiveRequestProvider] = useState<ChatProvider | null>(null);
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const handledAsk = useRef<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
+  const copyTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    };
+  }, []);
+
+  const handleProviderChange = (next: string) => {
+    if (!isChatProvider(next)) return;
+    setProvider(next);
+    setError("");
+    try {
+      window.localStorage.setItem(CHAT_PROVIDER_KEY, next);
+    } catch {
+      // Ignore storage access errors
+    }
+  };
+
+  const handleCopy = async (text: string, index: number) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedIndex(index);
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopiedIndex(null), 2000);
+    } catch {
+      toast.error("Could not copy to clipboard.");
+    }
+  };
 
   const visibleChats = currentSubject
     ? chats.filter((chat) => chat.subjectId === currentSubject.id || chat.subjectId === null)
@@ -67,9 +146,11 @@ function ChatPage() {
     const prompt = text.trim();
     if (!prompt || loading) return;
 
+    const chosenProvider = provider;
     setError("");
     setDraft("");
     setLoading(true);
+    setActiveRequestProvider(chosenProvider);
 
     let chatId = startNew ? null : activeId;
     let historyBefore: ChatMessage[] = [];
@@ -97,7 +178,8 @@ function ChatPage() {
         ...(topic.reason ? { reason: topic.reason } : {}),
       }));
 
-      const { reply } = await sendChatMessage({
+      const { reply, provider: replyProvider } = await sendChatMessage({
+        provider: chosenProvider,
         message: prompt,
         history: historyBefore.slice(-16),
         syllabusText: currentSubject?.syllabusText ?? "",
@@ -110,7 +192,9 @@ function ChatPage() {
         topics: topicsPayload,
       });
 
-      await appendChatMessage(target, { role: "ai", text: reply });
+      const resolvedProvider: ChatProvider =
+        replyProvider && isChatProvider(replyProvider) ? replyProvider : chosenProvider;
+      await appendChatMessage(target, { role: "ai", text: reply, provider: resolvedProvider });
     } catch (err) {
       const msg = errorMessage(err, "Could not get a reply from the AI. Please try again.");
       setError(msg);
@@ -119,6 +203,7 @@ function ChatPage() {
       }
     } finally {
       setLoading(false);
+      setActiveRequestProvider(null);
     }
   };
 
@@ -210,11 +295,36 @@ function ChatPage() {
         </Card>
 
         <Card className="order-1 flex h-[70vh] min-h-[460px] flex-col overflow-hidden lg:order-2">
-          <div className="flex items-center gap-2 border-b bg-accent/60 px-4 py-2.5 text-xs font-medium text-accent-foreground">
-            <Info className="h-4 w-4 shrink-0" />
-            {currentSubject?.syllabusText
-              ? "Syllabus questions use only your uploaded syllabus · General study questions welcome"
-              : "No syllabus uploaded yet · Ask general study & academic questions anytime"}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-accent/60 px-4 py-2.5 text-xs font-medium text-accent-foreground">
+            <div className="flex min-w-0 items-center gap-2">
+              <Info className="h-4 w-4 shrink-0" />
+              <span>
+                {currentSubject?.syllabusText
+                  ? "Syllabus questions use only your uploaded syllabus · General study questions welcome"
+                  : "No syllabus uploaded yet · Ask general study & academic questions anytime"}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="text-xs font-semibold text-muted-foreground" id="chat-ai-label">
+                AI:
+              </span>
+              <Select value={provider} onValueChange={handleProviderChange} disabled={loading}>
+                <SelectTrigger
+                  size="sm"
+                  aria-labelledby="chat-ai-label"
+                  className="h-8 w-[210px] bg-background text-xs font-medium"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CHAT_PROVIDER_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           <div className="flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
@@ -228,32 +338,72 @@ function ChatPage() {
                 </p>
               </div>
             ) : null}
-            {messages.map((message, i) => (
-              <div
-                key={i}
-                className={cn(
-                  "animate-message-in flex",
-                  message.role === "user" ? "justify-end" : "justify-start",
-                )}
-              >
-                <p
-                  data-role={message.role}
+            {messages.map((message, i) => {
+              const providerLabel = getMessageProviderLabel(message);
+              const isCopied = copiedIndex === i;
+              return (
+                <div
+                  key={i}
                   className={cn(
-                    "max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed sm:text-[0.95rem]",
-                    message.role === "user"
-                      ? "rounded-br-md bg-primary text-primary-foreground shadow-sm"
-                      : "rounded-bl-md bg-muted text-foreground",
+                    "animate-message-in flex",
+                    message.role === "user" ? "justify-end" : "justify-start",
                   )}
                 >
-                  {message.text}
-                </p>
-              </div>
-            ))}
+                  <div
+                    className={cn(
+                      "flex max-w-[85%] flex-col",
+                      message.role === "user" ? "items-end" : "items-start",
+                    )}
+                  >
+                    <p
+                      data-role={message.role}
+                      className={cn(
+                        "w-fit max-w-full whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed sm:text-[0.95rem]",
+                        message.role === "user"
+                          ? "rounded-br-md bg-primary text-primary-foreground shadow-sm"
+                          : "rounded-bl-md bg-muted text-foreground",
+                      )}
+                    >
+                      {message.text}
+                    </p>
+                    {message.role === "ai" ? (
+                      <div className="mt-1 flex items-center gap-2 px-1 text-[11px] text-muted-foreground">
+                        {providerLabel ? <span>Answered by {providerLabel}</span> : null}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleCopy(message.text, i);
+                          }}
+                          aria-label={isCopied ? "Answer copied" : "Copy answer"}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          {isCopied ? (
+                            <>
+                              <Check className="h-3 w-3" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
             {loading ? (
               <div className="animate-message-in flex justify-start" role="status" aria-live="polite">
                 <p className="flex items-center gap-2.5 rounded-2xl rounded-bl-md bg-muted px-4 py-3 text-sm text-muted-foreground">
                   <TypingDots />
-                  <span>Thinking…</span>
+                  <span>
+                    {activeRequestProvider === "ollama"
+                      ? "Ollama is thinking on this computer… This can take a little while."
+                      : "Thinking…"}
+                  </span>
                 </p>
               </div>
             ) : null}
